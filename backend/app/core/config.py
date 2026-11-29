@@ -16,7 +16,8 @@ class Settings(BaseSettings):
 
     UPLOAD_DIR: Path = BASE_DIR / "storage" / "uploads"
     OUTPUT_DIR: Path = BASE_DIR / "storage" / "outputs"
-    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    # "*" keeps browser calls working through a Cloudflare Quick Tunnel, whose origin changes every run.
+    CORS_ORIGINS: List[str] = ["*"]
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),

@@ -1,0 +1,373 @@
+"""Near-real-time transcription over a growing PCM or WebM buffer."""
+
+import asyncio
+from typing import Optional
+
+import numpy as np
+
+from app.models.languages import DecodeConfig
+from app.services.model_registry import (
+    choose_language,
+    get_faster_whisper_model,
+    inference_lock,
+)
+
+SAMPLE_RATE = 16000
+MIN_NEW_SAMPLES = 2 * SAMPLE_RATE
+HOLD_SAMPLES = int(0.8 * SAMPLE_RATE)
+OVERLAP_SAMPLES = 1 * SAMPLE_RATE
+MAX_WINDOW_SAMPLES = 20 * SAMPLE_RATE
+TRIM_AFTER_SAMPLES = 30 * SAMPLE_RATE
+
+_HALLUCINATIONS = (
+    "thanks for watching",
+    "thank you for watching",
+    "thanks for listening",
+    "please subscribe",
+    "subtitles by the amara.org community",
+    "subtitles by",
+)
+
+
+def is_hallucination(text: str) -> bool:
+    normalized = text.strip().lower().strip(" .!?,")
+    return any(normalized == phrase or normalized.startswith(phrase) for phrase in _HALLUCINATIONS)
+
+
+def decode_webm_to_int16(data: bytes) -> np.ndarray:
+    """Decode a concatenated MediaRecorder WebM/Opus buffer to 16 kHz mono PCM."""
+    import tempfile
+    import wave
+    from pathlib import Path
+
+    import ffmpeg
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "live.webm"
+        dst = Path(tmp) / "live.wav"
+        src.write_bytes(data)
+        try:
+            (
+                ffmpeg.input(str(src))
+                .output(str(dst), ar=SAMPLE_RATE, ac=1, acodec="pcm_s16le")
+                .overwrite_output()
+                .run(quiet=True)
+            )
+        except ffmpeg.Error as exc:
+            raise RuntimeError("Could not decode WebM audio. Send 16 kHz PCM or check that ffmpeg is installed.") from exc
+
+        with wave.open(str(dst), "rb") as handle:
+            frames = handle.readframes(handle.getnframes())
+            channels = handle.getnchannels()
+            width = handle.getsampwidth()
+
+    if width != 2:
+        raise RuntimeError("Unexpected decoded sample width.")
+
+    pcm = np.frombuffer(frames, dtype="<i2")
+    if channels > 1:
+        pcm = pcm.reshape(-1, channels)[:, 0]
+    return np.ascontiguousarray(pcm.copy())
+
+
+def transcribe_window(audio: np.ndarray, decode: DecodeConfig) -> list[dict]:
+    """Run faster-whisper on one float32 window. Must be called with no other GPU work."""
+    if audio.size < int(0.3 * SAMPLE_RATE):
+        return []
+
+    with inference_lock:
+        model = get_faster_whisper_model()
+        language: Optional[str] = decode.language
+        multilingual = False
+        if decode.mode == "multi":
+            if decode.languages:
+                language = choose_language(model, audio, decode.languages)
+            else:
+                language = None
+                multilingual = True
+
+        kwargs = {
+            "language": language,
+            "task": "transcribe",
+            "vad_filter": True,
+            "vad_parameters": {"min_silence_duration_ms": 400, "speech_pad_ms": 160},
+            "beam_size": 1,
+            "best_of": 1,
+            "condition_on_previous_text": False,
+            "without_timestamps": False,
+            "temperature": 0.0,
+            "initial_prompt": decode.initial_prompt,
+            "multilingual": multilingual,
+        }
+        segments_iter, info = _call_transcribe(model, audio, kwargs)
+        fallback_lang = (language or getattr(info, "language", None) or "un").upper()
+        results: list[dict] = []
+        for segment in segments_iter:
+            text = (segment.text or "").strip()
+            if not text or is_hallucination(text):
+                continue
+            if float(getattr(segment, "no_speech_prob", 0.0) or 0.0) > 0.65:
+                continue
+            if float(getattr(segment, "avg_logprob", 0.0) or 0.0) < -1.1:
+                continue
+            seg_lang = getattr(segment, "language", None) or fallback_lang
+            results.append(
+                {
+                    "start": float(segment.start),
+                    "end": float(segment.end or segment.start),
+                    "text": text,
+                    "language": str(seg_lang).upper(),
+                }
+            )
+        return results
+
+
+def _call_transcribe(model, audio: np.ndarray, kwargs: dict):
+    attempts = [
+        kwargs,
+        {key: value for key, value in kwargs.items() if key not in {"multilingual", "vad_parameters", "best_of"}},
+        {
+            "language": kwargs.get("language"),
+            "vad_filter": True,
+            "beam_size": 1,
+            "initial_prompt": kwargs.get("initial_prompt"),
+        },
+    ]
+    last_error: Optional[TypeError] = None
+    for attempt in attempts:
+        try:
+            return model.transcribe(audio, **attempt)
+        except TypeError as exc:
+            last_error = exc
+    if last_error:
+        raise last_error
+    raise RuntimeError("faster-whisper transcribe failed.")
+
+
+class LiveSession:
+    """Accumulates browser audio and publishes partial plus final segments."""
+
+    def __init__(self, decode: DecodeConfig, audio_format: str = "pcm") -> None:
+        self.decode = decode
+        self.audio_format = "webm" if audio_format == "webm" else "pcm"
+        self.paused = False
+        self.sample_count = 0
+        self.processed_until = 0
+        self.timeline_offset = 0
+        self.emitted_until = 0.0
+        self._pcm_chunks: list[bytes] = []
+        self._webm = bytearray()
+        self._decoded_pcm: Optional[np.ndarray] = None
+        self._decoded_marker = -1
+        self._seq = 0
+        self._partial_open = False
+        self._model_announced = False
+        self._busy = False
+
+    def apply_config(self, decode: DecodeConfig, audio_format: Optional[str] = None) -> None:
+        self.decode = decode
+        if audio_format and self.sample_count == 0 and not self._webm:
+            self.audio_format = "webm" if audio_format == "webm" else "pcm"
+
+    def append_audio(self, data: bytes) -> None:
+        if not data:
+            return
+        if self.audio_format == "webm":
+            self._webm.extend(data)
+            return
+        if len(data) % 2 == 1:
+            data = data[:-1]
+        if not data:
+            return
+        self._pcm_chunks.append(data)
+        self.sample_count += len(data) // 2
+
+    async def maybe_transcribe(self, websocket, force: bool = False) -> None:
+        if self._busy:
+            return
+        if self.paused and not force:
+            return
+        self._busy = True
+        try:
+            await self._transcribe_once(websocket, force=force)
+        finally:
+            self._busy = False
+
+    async def flush(self, websocket) -> None:
+        for _ in range(80):
+            remaining = self.sample_count - self.processed_until
+            if remaining < int(0.3 * SAMPLE_RATE):
+                break
+            before = self.processed_until
+            await self._transcribe_once(websocket, force=True)
+            if self.processed_until <= before:
+                break
+        if self._partial_open:
+            await websocket.send_json({"type": "partial_clear"})
+            self._partial_open = False
+
+    async def _transcribe_once(self, websocket, force: bool) -> None:
+        await self._decode_webm_if_needed(websocket)
+        new_samples = self.sample_count - self.processed_until
+        if not force and new_samples < MIN_NEW_SAMPLES:
+            return
+
+        start = max(0, self.processed_until - OVERLAP_SAMPLES)
+        behind = (self.sample_count - start) > MAX_WINDOW_SAMPLES
+        if behind:
+            window_end = min(self.sample_count, start + MAX_WINDOW_SAMPLES)
+            commit_sample = window_end
+        else:
+            window_end = self.sample_count
+            commit_sample = self.sample_count if force else max(self.processed_until, self.sample_count - HOLD_SAMPLES)
+
+        if window_end - start < int(0.35 * SAMPLE_RATE):
+            return
+
+        audio = self._audio_slice(start, window_end)
+        if audio.size < int(0.3 * SAMPLE_RATE):
+            return
+
+        if not self._model_announced:
+            await websocket.send_json({"type": "status", "state": "loading_model"})
+
+        loop = asyncio.get_running_loop()
+        try:
+            segments = await loop.run_in_executor(None, transcribe_window, audio, self.decode)
+        except Exception as exc:
+            await websocket.send_json({"type": "error", "message": f"Live transcription failed: {exc}"})
+            return
+
+        if not self._model_announced:
+            self._model_announced = True
+            await websocket.send_json({"type": "status", "state": "listening"})
+
+        base = (self.timeline_offset + start) / SAMPLE_RATE
+        commit_time = (self.timeline_offset + commit_sample) / SAMPLE_RATE
+        await self._publish(websocket, segments, base, commit_time, force)
+        self._trim_pcm()
+
+    async def _decode_webm_if_needed(self, websocket) -> None:
+        if self.audio_format != "webm":
+            return
+        if len(self._webm) < 1024 or len(self._webm) == self._decoded_marker:
+            return
+        if not self._model_announced:
+            await websocket.send_json({"type": "status", "state": "loading_model"})
+        snapshot = bytes(self._webm)
+        loop = asyncio.get_running_loop()
+        decoded = await loop.run_in_executor(None, decode_webm_to_int16, snapshot)
+        self._decoded_pcm = decoded
+        self.sample_count = int(decoded.shape[0])
+        self._decoded_marker = len(snapshot)
+        self.timeline_offset = 0
+
+    async def _publish(self, websocket, segments: list[dict], base: float, commit_time: float, force: bool) -> None:
+        finals: list[dict] = []
+        partial: Optional[dict] = None
+        for segment in segments:
+            abs_start = base + float(segment["start"])
+            abs_end = base + float(segment["end"])
+            if abs_end <= self.emitted_until + 0.08:
+                continue
+            item = {
+                "start": round(abs_start, 2),
+                "end": round(max(abs_start, abs_end), 2),
+                "text": segment["text"],
+                "language": segment["language"],
+            }
+            if force or abs_end <= commit_time - 0.05:
+                finals.append(item)
+            else:
+                partial = item
+
+        for item in finals:
+            self._seq += 1
+            await websocket.send_json({"type": "final", "segment": self._payload(item, f"live-{self._seq}")})
+            self.emitted_until = max(self.emitted_until, item["end"])
+            local_end = int(round(item["end"] * SAMPLE_RATE)) - self.timeline_offset
+            local_end = min(self.sample_count, max(0, local_end))
+            self.processed_until = max(self.processed_until, local_end)
+
+        if partial and not force:
+            await websocket.send_json({"type": "partial", "segment": self._payload(partial, "live-partial")})
+            self._partial_open = True
+        elif self._partial_open:
+            await websocket.send_json({"type": "partial_clear"})
+            self._partial_open = False
+
+        if not finals and partial is None:
+            commit_local = int(round(commit_time * SAMPLE_RATE)) - self.timeline_offset
+            commit_local = min(self.sample_count, max(0, commit_local))
+            self.processed_until = max(self.processed_until, commit_local)
+            self.emitted_until = max(self.emitted_until, commit_time)
+
+    def _payload(self, item: dict, segment_id: str) -> dict:
+        return {
+            "id": segment_id,
+            "speaker": "SPEAKER_00",
+            "language": item["language"],
+            "start": item["start"],
+            "end": item["end"],
+            "text": item["text"],
+        }
+
+    def _audio_slice(self, start: int, end: int) -> np.ndarray:
+        start = max(0, start)
+        end = min(self.sample_count, end)
+        if end <= start:
+            return np.zeros(0, dtype=np.float32)
+        if self.audio_format == "webm":
+            if self._decoded_pcm is None:
+                return np.zeros(0, dtype=np.float32)
+            pcm = self._decoded_pcm[start:end]
+            return np.ascontiguousarray(pcm.astype(np.float32) / 32768.0)
+
+        raw = self._pcm_slice_bytes(start, end)
+        if not raw:
+            return np.zeros(0, dtype=np.float32)
+        pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+        pcm /= 32768.0
+        return np.ascontiguousarray(pcm)
+
+    def _pcm_slice_bytes(self, start_sample: int, end_sample: int) -> bytes:
+        needed_start = start_sample * 2
+        needed_end = end_sample * 2
+        out = bytearray()
+        cursor = 0
+        for chunk in self._pcm_chunks:
+            chunk_end = cursor + len(chunk)
+            if chunk_end <= needed_start:
+                cursor = chunk_end
+                continue
+            if cursor >= needed_end:
+                break
+            lo = max(0, needed_start - cursor)
+            hi = min(len(chunk), needed_end - cursor)
+            out.extend(chunk[lo:hi])
+            cursor = chunk_end
+        return bytes(out)
+
+    def _trim_pcm(self) -> None:
+        if self.audio_format != "pcm":
+            return
+        if self.processed_until < TRIM_AFTER_SAMPLES:
+            return
+        keep_from = max(0, self.processed_until - OVERLAP_SAMPLES)
+        drop_bytes = keep_from * 2
+        kept: list[bytes] = []
+        cursor = 0
+        for chunk in self._pcm_chunks:
+            chunk_end = cursor + len(chunk)
+            if chunk_end <= drop_bytes:
+                cursor = chunk_end
+                continue
+            if cursor < drop_bytes:
+                kept.append(chunk[drop_bytes - cursor :])
+            else:
+                kept.append(chunk)
+            cursor = chunk_end
+        self._pcm_chunks = kept
+        self.sample_count -= keep_from
+        self.processed_until -= keep_from
+        self.timeline_offset += keep_from

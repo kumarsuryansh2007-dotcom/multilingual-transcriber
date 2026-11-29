@@ -1,43 +1,48 @@
 "use client";
 
-import React from "react";
-import { Loader2, CheckCircle2 } from "lucide-react";
-import { JobStatus } from "@/types/transcript";
+import type { JobStatus } from "@/types/transcript";
 
 const STEPS: { key: JobStatus; label: string }[] = [
-  { key: "normalizing", label: "Normalizing Audio (16kHz WAV)" },
-  { key: "diarizing", label: "Speaker Diarization" },
-  { key: "transcribing", label: "Multilingual Transcription" },
+  { key: "normalizing", label: "Normalize" },
+  { key: "diarizing", label: "Speakers" },
+  { key: "transcribing", label: "Transcribe" },
+  { key: "completed", label: "Done" },
 ];
 
-export function PipelineStatus({ status }: { status: JobStatus }) {
-  if (status === "idle" || status === "completed" || status === "failed") {
-    return null;
+function stageIndex(status: JobStatus): number {
+  if (status === "completed") return 3;
+  if (status === "transcribing" || status === "summarizing") return 2;
+  if (status === "diarizing") return 1;
+  if (status === "normalizing" || status === "queued") return 0;
+  return -1;
+}
+
+export function PipelineStatus({ status, progress }: { status: JobStatus; progress: number }) {
+  if (status === "failed") {
+    return <p className="text-[13px] text-[#f0a8a8]">Transcription stopped before it finished.</p>;
   }
 
-  const activeIdx = STEPS.findIndex((s) => s.key === status);
+  const current = stageIndex(status);
+  const isComplete = status === "completed";
+  const width = isComplete ? 100 : Math.max(progress, status === "queued" ? 4 : 8);
 
   return (
-    <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
-      <div className="flex flex-wrap items-center gap-4">
-        {STEPS.map((step, idx) => {
-          const isDone = activeIdx > idx;
-          const isCurrent = activeIdx === idx || (status === "queued" && idx === 0);
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 text-[12px]">
+        {STEPS.map((step, index) => {
+          const done = isComplete || index < current;
+          const active = !isComplete && index === current;
           return (
-            <div key={step.key} className="flex items-center gap-2 text-xs font-medium">
-              {isDone ? (
-                <CheckCircle2 className="w-4 h-4 text-[#10594A]" />
-              ) : isCurrent ? (
-                <Loader2 className="w-4 h-4 text-[#10594A] animate-spin" />
-              ) : (
-                <span className="w-4 h-4 rounded-full border border-slate-300 inline-block" />
-              )}
-              <span className={isCurrent || isDone ? "text-slate-900" : "text-slate-400"}>
-                {step.label}
-              </span>
-            </div>
+            <span key={step.key} className="flex items-center gap-2">
+              {index > 0 && <span className="text-[#3a3a3a]">/</span>}
+              <span className={active ? "text-white" : done ? "text-[#8a8a8a]" : "text-[#4a4a4a]"}>{step.label}</span>
+            </span>
           );
         })}
+        <span className="ml-auto font-mono text-[#6f6f6f]">{isComplete ? "100" : width}%</span>
+      </div>
+      <div className="h-px overflow-hidden bg-white/10">
+        <div className="h-px bg-white transition-all duration-300" style={{ width: `${width}%` }} />
       </div>
     </div>
   );

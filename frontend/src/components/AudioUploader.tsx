@@ -1,22 +1,15 @@
 "use client";
 
-import React, { useRef } from "react";
-import { Upload, FileAudio, Trash2 } from "lucide-react";
+import { FileAudio, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { formatMegabytes } from "@/lib/format";
 
-const ACCEPTED_AUDIO_TYPES = [
-  "audio/mpeg",
-  "audio/wav",
-  "audio/x-wav",
-  "audio/mp4",
-  "audio/x-m4a",
-  "audio/ogg",
-  "audio/flac",
-];
-
-const ACCEPTED_EXTENSIONS = ".mp3,.wav,.m4a,.ogg,.flac";
+const ACCEPTED_EXTENSIONS = [".mp3", ".wav", ".m4a", ".ogg", ".flac"];
+const MAX_BYTES = 1024 * 1024 * 1024;
 
 interface AudioUploaderProps {
   audioFile: File | null;
+  disabled?: boolean;
   onFileSelect: (file: File) => void;
   onFileClear: () => void;
   onValidationError: (message: string) => void;
@@ -24,21 +17,27 @@ interface AudioUploaderProps {
 
 export function AudioUploader({
   audioFile,
+  disabled = false,
   onFileSelect,
   onFileClear,
   onValidationError,
 }: AudioUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   const validateAndSelect = (file: File) => {
-    if (
-      file.type.startsWith("video/") ||
-      (!ACCEPTED_AUDIO_TYPES.includes(file.type) &&
-        !file.name.match(/\.(mp3|wav|m4a|ogg|flac)$/i))
-    ) {
-      onValidationError(
-        "Only audio files (.mp3, .wav, .m4a, .ogg, .flac) are supported. Video files are not allowed."
-      );
+    const lowerName = file.name.toLowerCase();
+    const hasAllowedExtension = ACCEPTED_EXTENSIONS.some((extension) => lowerName.endsWith(extension));
+    if (file.type.startsWith("video/") || !hasAllowedExtension) {
+      onValidationError("Use an audio file: MP3, WAV, M4A, OGG, or FLAC.");
+      return;
+    }
+    if (file.size <= 0) {
+      onValidationError("That file is empty.");
+      return;
+    }
+    if (file.size > MAX_BYTES) {
+      onValidationError("Audio files must be 1 GB or smaller.");
       return;
     }
     onFileSelect(file);
@@ -47,29 +46,45 @@ export function AudioUploader({
   if (!audioFile) {
     return (
       <div
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          const file = e.dataTransfer.files?.[0];
+        role="button"
+        tabIndex={disabled ? -1 : 0}
+        onKeyDown={(event) => {
+          if (disabled) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!disabled) setIsDragging(true);
+        }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setIsDragging(false);
+          if (disabled) return;
+          const file = event.dataTransfer.files?.[0];
           if (file) validateAndSelect(file);
         }}
-        onClick={() => fileInputRef.current?.click()}
-        className="border-2 border-dashed border-slate-300 hover:border-[#10594A] rounded-xl p-10 text-center cursor-pointer transition-colors bg-slate-50/50"
+        onClick={() => {
+          if (!disabled) fileInputRef.current?.click();
+        }}
+        className={`rounded-lg border border-dashed px-5 py-10 text-center transition ${
+          disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+        } ${isDragging ? "border-white/40 bg-white/[0.04]" : "border-white/15 bg-white/[0.02] hover:border-white/30"}`}
       >
-        <Upload className="w-10 h-10 text-[#10594A] mx-auto mb-3" />
-        <p className="text-base font-semibold text-slate-800">
-          Drop your audio file here, or click to browse
-        </p>
-        <p className="text-xs text-slate-500 mt-1">
-          Supports MP3, WAV, M4A, OGG, and FLAC (Video files are disabled)
-        </p>
+        <p className="text-[14px] text-[#ececec]">Drop audio here</p>
+        <p className="mt-1 text-[12px] text-[#6f6f6f]">or click to browse · MP3, WAV, M4A, OGG, FLAC · 1 GB</p>
         <input
           ref={fileInputRef}
           type="file"
-          accept={ACCEPTED_EXTENSIONS}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
+          accept=".mp3,.wav,.m4a,.ogg,.flac,audio/*"
+          disabled={disabled}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
             if (file) validateAndSelect(file);
+            event.target.value = "";
           }}
           className="hidden"
         />
@@ -78,30 +93,22 @@ export function AudioUploader({
   }
 
   return (
-    <div className="flex items-center justify-between bg-slate-50 p-4 rounded-lg border border-slate-200">
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="p-2.5 bg-emerald-100 text-[#10594A] rounded-lg">
-          <FileAudio className="w-6 h-6" />
-        </div>
-        <div className="truncate">
-          <p className="text-sm font-semibold text-slate-900 truncate">
-            {audioFile.name}
-          </p>
-          <p className="text-xs text-slate-500">
-            {(audioFile.size / (1024 * 1024)).toFixed(2)} MB •{" "}
-            {audioFile.type || "Audio"}
-          </p>
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <FileAudio className="h-4 w-4 shrink-0 text-[#8a8a8a]" />
+        <div className="min-w-0">
+          <p className="truncate text-[13px] text-[#ececec]">{audioFile.name}</p>
+          <p className="text-[12px] text-[#6f6f6f]">{formatMegabytes(audioFile.size)}</p>
         </div>
       </div>
       <button
-        onClick={() => {
-          if (fileInputRef.current) fileInputRef.current.value = "";
-          onFileClear();
-        }}
-        className="p-2 text-slate-400 hover:text-red-600 rounded-lg transition-colors cursor-pointer"
-        title="Remove audio file"
+        type="button"
+        disabled={disabled}
+        onClick={onFileClear}
+        className="rounded-md p-1.5 text-[#8a8a8a] hover:bg-white/5 hover:text-white disabled:opacity-40"
+        title="Remove file"
       >
-        <Trash2 className="w-5 h-5" />
+        <X className="h-4 w-4" />
       </button>
     </div>
   );

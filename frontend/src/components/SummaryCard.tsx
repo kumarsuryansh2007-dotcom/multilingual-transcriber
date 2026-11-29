@@ -3,63 +3,40 @@
 import type { SummaryResult } from "@/types/transcript";
 
 interface SummaryCardProps {
-    summary: SummaryResult;
+  summary: SummaryResult;
 }
 
 export default function SummaryCard({ summary }: SummaryCardProps) {
-    return (
-        <section className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm space-y-5">
-            <div className="border-b border-neutral-100 pb-4">
-                <span className="inline-block rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 mb-2">
-                    AI Summary
-                </span>
-                <h2 className="text-2xl font-semibold text-neutral-900">{summary.title}</h2>
-                <p className="mt-2 text-sm leading-relaxed text-neutral-700">{summary.overview}</p>
-            </div>
+  return (
+    <div className="space-y-5">
+      <div>
+        <h3 className="text-[15px] font-medium leading-6 text-[#f5f5f5]">{summary.title}</h3>
+        <p className="mt-2 text-[13px] leading-6 text-[#c6c6c6]">{summary.overview}</p>
+      </div>
 
-            {summary.key_takeaways.length > 0 && (
-                <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mb-2">
-                        Key Takeaways
-                    </h3>
-                    <ul className="list-disc pl-5 space-y-1.5 text-sm text-neutral-800">
-                        {summary.key_takeaways.map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                        ))}
-                    </ul>
-                </div>
-            )}
+      {summary.key_takeaways.length > 0 && (
+        <Section title="Takeaways" items={summary.key_takeaways} />
+      )}
+      {summary.action_items.length > 0 && <Section title="Actions" items={summary.action_items} />}
+      {summary.speaker_highlights.length > 0 && (
+        <Section title="Speakers" items={summary.speaker_highlights} />
+      )}
+    </div>
+  );
+}
 
-            {summary.action_items.length > 0 && (
-                <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mb-2">
-                        Action Items
-                    </h3>
-                    <ul className="list-disc pl-5 space-y-1.5 text-sm text-neutral-800">
-                        {summary.action_items.map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                        ))}
-                    </ul>
-                </div>
-            )}
-
-            {summary.speaker_highlights.length > 0 && (
-                <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mb-2">
-                        Speaker Highlights
-                    </h3>
-                    <ul className="space-y-2 text-sm text-neutral-800">
-                        {summary.speaker_highlights.map((item, idx) => (
-                            <li
-                                key={idx}
-                                className="rounded-lg bg-neutral-50 border border-neutral-100 px-3 py-2"
-                            >
-                                {item}
-                            </li>
-                        ))}
-                    </ul>
-                </div>
-            )}
-        </section>
-    );
+function Section({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div>
+      <h4 className="mb-2 text-[11px] uppercase tracking-[0.14em] text-[#6f6f6f]">{title}</h4>
+      <ul className="space-y-1.5 text-[13px] leading-5 text-[#d4d4d4]">
+        {items.map((item, index) => (
+          <li key={`${index}-${item}`} className="flex gap-2">
+            <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-[#5c5c5c]" />
+            <span>{item}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

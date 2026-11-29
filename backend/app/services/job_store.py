@@ -49,6 +49,13 @@ class JobStore:
             job.status = "completed"
             job.progress = 100
 
+    def set_summary(self, job_id: str, summary: SummaryResult) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                return
+            job.summary = summary
+
     def get_job(self, job_id: str) -> Optional[JobStatusResponse]:
         with self._lock:
             return self._jobs.get(job_id)
