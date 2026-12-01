@@ -30,7 +30,12 @@ export default function Workspace() {
   const languageIssue = selectionError(selection);
   const controlsLocked = upload.isProcessing || live.phase !== "idle";
 
-  const showUploadResults = tab === "upload" && upload.job?.status === "completed" && (upload.job.segments.length > 0);
+  const uploadRunning =
+    tab === "upload" &&
+    upload.job !== null &&
+    upload.job.status !== "completed" &&
+    upload.job.status !== "failed";
+  const showUploadResults = tab === "upload" && upload.job?.status === "completed" && upload.job.segments.length > 0;
   const showLiveResults = tab === "live" && (live.segments.length > 0 || live.partial !== null);
   const hasDocument = showUploadResults || showLiveResults;
   const activeSegments = showLiveResults ? live.segments : showUploadResults ? upload.job?.segments ?? [] : [];
@@ -116,11 +121,6 @@ export default function Workspace() {
           )}
         </header>
 
-        {tab === "upload" && upload.job && upload.job.status !== "completed" && upload.job.status !== "failed" && (
-          <div className="border-b border-white/10 px-4 py-3">
-            <PipelineStatus status={upload.job.status} progress={upload.job.progress} />
-          </div>
-        )}
         {upload.error && tab === "upload" && (
           <p className="border-b border-white/10 px-4 py-2 text-[13px] text-[#f0a8a8]">{upload.error}</p>
         )}
@@ -133,7 +133,11 @@ export default function Workspace() {
           </p>
         )}
 
-        {hasDocument ? (
+        {uploadRunning && upload.job ? (
+          <div className="flex flex-1 items-center justify-center px-8 py-16">
+            <PipelineStatus status={upload.job.status} progress={upload.job.progress} fileName={audioFile?.name} />
+          </div>
+        ) : hasDocument ? (
           <div className="grid min-h-[70vh] flex-1 overflow-hidden lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_320px]">
             <TranscriptViewer
               segments={activeSegments}

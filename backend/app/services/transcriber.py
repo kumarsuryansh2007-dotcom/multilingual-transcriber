@@ -8,13 +8,13 @@ from app.core.config import settings
 from app.models.languages import DecodeConfig
 from app.models.schemas import TranscriptSegment
 from app.services.audio_processor import normalize_to_wav_16k
+from app.services.diarization import assign_speakers, diarize_waveform
 from app.services.job_store import job_store
 from app.services.live_transcriber import is_hallucination
 from app.services.model_registry import (
     choose_language,
     clear_gpu_cache,
     configure_asr_options,
-    get_diarize_model,
     get_faster_whisper_model,
     get_whisper_model,
     has_hf_token,
@@ -30,56 +30,24 @@ def _batch_size() -> int:
     return 16 if settings.DEVICE == "cuda" else 4
 
 
-def _merge_speaker_turns(diarize_df, max_gap: float = 1.5) -> list[dict]:
-    """Merge consecutive pyannote segments from the same speaker."""
-    if diarize_df is None or len(diarize_df) == 0:
+def _transcribe_slice(model, audio_slice: np.ndarray, language: Optional[str]) -> list[dict]:
+    if audio_slice.size < int(0.2 * SAMPLE_RATE):
         return []
-
-    merged: list[dict] = []
-    for _, row in diarize_df.sort_values("start").iterrows():
-        speaker = str(row["speaker"])
-        start = float(row["start"])
-        end = float(row["end"])
-        if merged and merged[-1]["speaker"] == speaker and (start - merged[-1]["end"]) <= max_gap:
-            merged[-1]["end"] = max(merged[-1]["end"], end)
-        else:
-            merged.append({"speaker": speaker, "start": start, "end": end})
-    return merged
-
-
-def _overlap_speakers(raw_segments: list[dict], diarize_df) -> list[dict]:
-    turns = _merge_speaker_turns(diarize_df)
-    mapped: list[dict] = []
-    for segment in raw_segments:
+    result = model.transcribe(
+        audio_slice,
+        batch_size=_batch_size(),
+        chunk_size=30,
+        language=language,
+    )
+    pieces = []
+    for segment in result.get("segments", []):
+        text = str(segment.get("text", "")).strip()
+        if not text or is_hallucination(text):
+            continue
         start = float(segment.get("start", 0.0))
         end = float(segment.get("end", start))
-        best_speaker = "SPEAKER_00"
-        best_overlap = 0.0
-        for turn in turns:
-            overlap = min(end, turn["end"]) - max(start, turn["start"])
-            if overlap > best_overlap:
-                best_overlap = overlap
-                best_speaker = turn["speaker"]
-        mapped.append({**segment, "speaker": best_speaker})
-    return mapped
-
-
-def _attach_speakers(raw_segments: list[dict], diarize_df, language: str) -> list[dict]:
-    if diarize_df is None or len(diarize_df) == 0:
-        return raw_segments
-    try:
-        import whisperx
-
-        assigned = whisperx.assign_word_speakers(
-            diarize_df,
-            {"segments": raw_segments, "language": language},
-        )
-        segments = assigned.get("segments", [])
-        if segments:
-            return segments
-    except Exception as exc:
-        print(f"[WARN] assign_word_speakers failed, using overlap mapping: {exc}")
-    return _overlap_speakers(raw_segments, diarize_df)
+        pieces.append({"start": start, "end": max(start, end), "text": text})
+    return pieces
 
 
 def _to_transcript_segments(
@@ -109,15 +77,15 @@ def _to_transcript_segments(
     return segments
 
 
-def _diarize(audio: np.ndarray, job_id: str):
+def _diarize(audio: np.ndarray, job_id: str) -> Optional[list[dict]]:
     if not has_hf_token():
         job_store.update_status(job_id, "diarizing", progress=22)
         return None
 
     job_store.update_status(job_id, "diarizing", progress=15)
-    diarize_df = get_diarize_model()(audio)
+    turns = diarize_waveform(audio)
     clear_gpu_cache()
-    return diarize_df
+    return turns
 
 
 def _transcribe_single(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> List[TranscriptSegment]:
@@ -137,16 +105,20 @@ def _transcribe_single(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> 
 
     detected = (decode.language or result.get("language") or "un").upper()
     raw_segments = result.get("segments", [])
-    if diarize_df is not None:
-        raw_segments = _attach_speakers(raw_segments, diarize_df, detected.lower())
+    if diarize_df:
+        raw_segments = assign_speakers(
+            raw_segments,
+            diarize_df,
+            audio,
+            lambda audio_slice, language: _transcribe_slice(model, audio_slice, language or decode.language),
+        )
     job_store.update_status(job_id, "transcribing", progress=92)
     return _to_transcript_segments(raw_segments, default_language=detected)
 
 
 def _transcribe_multi(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> List[TranscriptSegment]:
     """Diarize first, then transcribe each speaker turn so language can change."""
-    diarize_df = _diarize(audio, job_id)
-    turns = _merge_speaker_turns(diarize_df)
+    turns = _diarize(audio, job_id) or []
     if not turns:
         duration = len(audio) / SAMPLE_RATE
         turns = [{"speaker": "SPEAKER_00", "start": 0.0, "end": duration}]
@@ -161,7 +133,7 @@ def _transcribe_multi(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> L
     for idx, turn in enumerate(turns):
         start_sample = max(0, int(turn["start"] * SAMPLE_RATE))
         end_sample = min(len(audio), int(turn["end"] * SAMPLE_RATE))
-        if (end_sample - start_sample) < int(0.4 * SAMPLE_RATE):
+        if (end_sample - start_sample) < int(0.25 * SAMPLE_RATE):
             continue
 
         turn_audio = np.ascontiguousarray(audio[start_sample:end_sample])

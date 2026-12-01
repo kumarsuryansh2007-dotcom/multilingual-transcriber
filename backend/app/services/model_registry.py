@@ -89,10 +89,13 @@ def get_diarize_model():
     if _diarize_model is None:
         from whisperx.diarize import DiarizationPipeline
 
+        from app.services.diarization import tune_diarization_pipeline
+
         _diarize_model = DiarizationPipeline(
             token=settings.HF_TOKEN,
             device=settings.DEVICE,
         )
+        tune_diarization_pipeline(_diarize_model)
     return _diarize_model
 
 
