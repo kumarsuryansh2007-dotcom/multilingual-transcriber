@@ -61,7 +61,14 @@ export function useTranscriptionJob() {
     }
   };
 
+  const reset = () => {
+    if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+    setJob(null);
+    setIsSubmitting(false);
+    setError(null);
+  };
+
   const isProcessing = isSubmitting || (job !== null && ACTIVE_STATUSES.has(job.status));
 
-  return { job, isProcessing, error, setError, start };
+  return { job, isProcessing, error, setError, start, reset };
 }

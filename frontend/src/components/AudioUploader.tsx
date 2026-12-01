@@ -72,10 +72,10 @@ export function AudioUploader({
         }}
         className={`rounded-lg border border-dashed px-5 py-10 text-center transition ${
           disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
-        } ${isDragging ? "border-white/40 bg-white/[0.04]" : "border-white/15 bg-white/[0.02] hover:border-white/30"}`}
+        } ${isDragging ? "border-ink/40 bg-raised" : "border-line bg-surface hover:border-ink/30"}`}
       >
-        <p className="text-[14px] text-[#ececec]">Drop audio here</p>
-        <p className="mt-1 text-[12px] text-[#6f6f6f]">or click to browse · MP3, WAV, M4A, OGG, FLAC · 1 GB</p>
+        <p className="text-[14px] text-ink">Drop audio here</p>
+        <p className="mt-1 text-[12px] text-faint">or click to browse · MP3, WAV, M4A, OGG, FLAC · 1 GB</p>
         <input
           ref={fileInputRef}
           type="file"
@@ -93,19 +93,19 @@ export function AudioUploader({
   }
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface px-3 py-2.5">
       <div className="flex min-w-0 items-center gap-2.5">
-        <FileAudio className="h-4 w-4 shrink-0 text-[#8a8a8a]" />
+        <FileAudio className="h-4 w-4 shrink-0 text-muted" />
         <div className="min-w-0">
-          <p className="truncate text-[13px] text-[#ececec]">{audioFile.name}</p>
-          <p className="text-[12px] text-[#6f6f6f]">{formatMegabytes(audioFile.size)}</p>
+          <p className="truncate text-[13px] text-ink">{audioFile.name}</p>
+          <p className="text-[12px] text-faint">{formatMegabytes(audioFile.size)}</p>
         </div>
       </div>
       <button
         type="button"
         disabled={disabled}
         onClick={onFileClear}
-        className="rounded-md p-1.5 text-[#8a8a8a] hover:bg-white/5 hover:text-white disabled:opacity-40"
+        className="rounded-md p-1.5 text-muted hover:bg-raised hover:text-ink disabled:opacity-40"
         title="Remove file"
       >
         <X className="h-4 w-4" />

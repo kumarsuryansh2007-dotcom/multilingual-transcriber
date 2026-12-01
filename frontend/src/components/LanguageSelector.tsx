@@ -27,8 +27,8 @@ export function LanguageSelector({ value, disabled = false, onChange }: Language
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[13px] text-[#8a8a8a]">Languages</p>
-        <div className="flex rounded-md bg-white/5 p-0.5">
+        <p className="text-[13px] text-muted">Languages</p>
+        <div className="flex rounded-md bg-raised p-0.5">
           {(
             [
               ["single", "One"],
@@ -41,7 +41,7 @@ export function LanguageSelector({ value, disabled = false, onChange }: Language
               disabled={disabled}
               onClick={() => onChange({ ...value, mode })}
               className={`h-6 rounded px-2 text-[12px] transition disabled:opacity-40 ${
-                value.mode === mode ? "bg-white text-black" : "text-[#a3a3a3] hover:text-white"
+                value.mode === mode ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
               }`}
             >
               {label}
@@ -50,7 +50,7 @@ export function LanguageSelector({ value, disabled = false, onChange }: Language
         </div>
       </div>
 
-      <div className="space-y-0.5">
+      <div className="max-h-52 space-y-0.5 overflow-y-auto pr-1">
         {SINGLE_LANGUAGES.map((language) => {
           const selected =
             value.mode === "single"
@@ -65,19 +65,19 @@ export function LanguageSelector({ value, disabled = false, onChange }: Language
               aria-pressed={selected}
               onClick={() => (value.mode === "single" ? selectSingle(language.code) : toggleMixed(language.code))}
               className={`flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-[13px] transition disabled:opacity-30 ${
-                selected ? "bg-white/10 text-white" : "text-[#a3a3a3] hover:bg-white/[0.04] hover:text-white"
+                selected ? "bg-raised text-ink" : "text-muted hover:bg-raised hover:text-ink"
               }`}
             >
               <span>{language.label}</span>
               {language.native !== language.label && (
-                <span className="text-[12px] text-[#6f6f6f]">{language.native}</span>
+                <span className="text-[12px] text-faint">{language.native}</span>
               )}
             </button>
           );
         })}
       </div>
 
-      <p className="text-[12px] leading-5 text-[#6f6f6f]">
+      <p className="text-[12px] leading-5 text-faint">
         {value.mode === "single"
           ? "Recognition stays in the language you select."
           : `${value.languages.length} of 3 selected. Mixed speech needs 2 or 3.`}

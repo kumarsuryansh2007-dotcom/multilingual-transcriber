@@ -20,7 +20,7 @@ interface SummaryStudioProps {
 }
 
 const fieldClass =
-  "h-8 w-full rounded-md border border-white/10 bg-[#141414] px-2 text-[13px] text-[#ececec] outline-none focus:border-white/30";
+  "h-8 w-full rounded-md border border-line bg-canvas px-2 text-[13px] text-ink outline-none focus:border-ink/30";
 
 export function SummaryStudio({
   segments,
@@ -56,11 +56,11 @@ export function SummaryStudio({
   };
 
   return (
-    <aside className="flex h-full min-h-0 flex-col overflow-hidden border-t border-white/10 bg-[#111111] lg:border-l lg:border-t-0">
-      <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
-        <h2 className="text-[13px] font-medium text-[#ececec]">Summary</h2>
+    <aside className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-surface lg:border">
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <h2 className="text-[13px] font-medium text-ink">Summary</h2>
         {summary && (
-          <div className="flex items-center gap-1 text-[12px] text-[#8a8a8a]">
+          <div className="flex items-center gap-1 text-[12px] text-muted">
             <button
               type="button"
               onClick={() => {
@@ -69,21 +69,21 @@ export function SummaryStudio({
                   window.setTimeout(() => setCopied(false), 1400);
                 });
               }}
-              className="rounded-md px-2 py-1 hover:bg-white/5 hover:text-white"
+              className="rounded-md px-2 py-1 hover:bg-raised hover:text-ink"
             >
               {copied ? "Copied" : "Copy"}
             </button>
             <button
               type="button"
               onClick={() => downloadTextFile("summary.md", summaryToMarkdown(summary), "text/markdown")}
-              className="rounded-md px-2 py-1 hover:bg-white/5 hover:text-white"
+              className="rounded-md px-2 py-1 hover:bg-raised hover:text-ink"
             >
               MD
             </button>
             <button
               type="button"
               onClick={() => downloadTextFile("summary.json", JSON.stringify(summary, null, 2), "application/json")}
-              className="rounded-md px-2 py-1 hover:bg-white/5 hover:text-white"
+              className="rounded-md px-2 py-1 hover:bg-raised hover:text-ink"
             >
               JSON
             </button>
@@ -94,7 +94,7 @@ export function SummaryStudio({
       <div className="space-y-3 px-4 py-3">
         <div className="grid grid-cols-2 gap-2">
           <label className="block">
-            <span className="mb-1 block text-[11px] text-[#6f6f6f]">Language</span>
+            <span className="mb-1 block text-[11px] text-faint">Language</span>
             <select
               value={summaryLanguage}
               onChange={(event) => onSummaryLanguage(event.target.value as SummaryLanguage)}
@@ -109,7 +109,7 @@ export function SummaryStudio({
             </select>
           </label>
           <label className="block">
-            <span className="mb-1 block text-[11px] text-[#6f6f6f]">Style</span>
+            <span className="mb-1 block text-[11px] text-faint">Style</span>
             <select
               value={summaryStyle}
               onChange={(event) => onSummaryStyle(event.target.value as SummaryStyle)}
@@ -127,19 +127,19 @@ export function SummaryStudio({
           type="button"
           onClick={() => void generate()}
           disabled={!canSummarize}
-          className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-md bg-white text-[13px] font-medium text-black transition hover:bg-[#e7e7e7] disabled:cursor-not-allowed disabled:bg-white/20 disabled:text-white/40"
+          className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-md bg-accent text-[13px] font-medium text-accent-ink transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {isSummarizing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {isSummarizing ? "Writing" : summary ? "Rewrite summary" : "Summarize"}
         </button>
-        {error && <p className="text-[12px] leading-5 text-[#f0a8a8]">{error}</p>}
+        {error && <p className="text-[12px] leading-5 text-danger">{error}</p>}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
         {summary ? (
           <SummaryCard summary={summary} />
         ) : (
-          <p className="pt-2 text-[13px] leading-6 text-[#6f6f6f]">
+          <p className="pt-2 text-[13px] leading-6 text-faint">
             The transcript is ready on its own. Summarize it when you want notes, and run it again in another language or style.
           </p>
         )}

@@ -10,8 +10,8 @@ export default function SummaryCard({ summary }: SummaryCardProps) {
   return (
     <div className="space-y-5">
       <div>
-        <h3 className="text-[15px] font-medium leading-6 text-[#f5f5f5]">{summary.title}</h3>
-        <p className="mt-2 text-[13px] leading-6 text-[#c6c6c6]">{summary.overview}</p>
+        <h3 className="text-[15px] font-medium leading-6 text-ink">{summary.title}</h3>
+        <p className="mt-2 text-[13px] leading-6 text-muted">{summary.overview}</p>
       </div>
 
       {summary.key_takeaways.length > 0 && (
@@ -28,11 +28,11 @@ export default function SummaryCard({ summary }: SummaryCardProps) {
 function Section({ title, items }: { title: string; items: string[] }) {
   return (
     <div>
-      <h4 className="mb-2 text-[11px] uppercase tracking-[0.14em] text-[#6f6f6f]">{title}</h4>
-      <ul className="space-y-1.5 text-[13px] leading-5 text-[#d4d4d4]">
+      <h4 className="mb-2 text-[11px] uppercase tracking-[0.14em] text-faint">{title}</h4>
+      <ul className="space-y-1.5 text-[13px] leading-5 text-ink">
         {items.map((item, index) => (
           <li key={`${index}-${item}`} className="flex gap-2">
-            <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-[#5c5c5c]" />
+            <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-faint" />
             <span>{item}</span>
           </li>
         ))}

@@ -11,7 +11,7 @@ interface TranscriptViewerProps {
   autoScroll?: boolean;
 }
 
-const SPEAKER_COLORS = ["#e8e8e8", "#9ec1ff", "#e3c48a", "#d2b6f5", "#f0b0b0"];
+const SPEAKER_COLORS = ["#2f5fad", "#9a5b12", "#6d28d9", "#9f1239", "#0f766e"];
 
 export default function TranscriptViewer({ segments, partial = null, autoScroll = false }: TranscriptViewerProps) {
   const [query, setQuery] = useState("");
@@ -62,21 +62,21 @@ export default function TranscriptViewer({ segments, partial = null, autoScroll 
   };
 
   return (
-    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-4 py-2.5">
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-surface">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
         <label className="relative min-w-[180px] flex-1">
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search transcript"
-            className="h-8 w-full rounded-md border border-white/10 bg-transparent px-2.5 text-[13px] text-[#ececec] outline-none placeholder:text-[#5c5c5c] focus:border-white/30"
+            className="h-8 w-full rounded-md border border-line bg-transparent px-2.5 text-[13px] text-ink outline-none placeholder:text-faint focus:border-ink/30"
           />
         </label>
         <button
           type="button"
           onClick={() => void copyTranscript()}
           disabled={exportSegments.length === 0}
-          className="h-8 rounded-md px-2.5 text-[12px] text-[#a3a3a3] hover:bg-white/5 hover:text-white disabled:opacity-40"
+          className="h-8 rounded-md px-2.5 text-[12px] text-muted hover:bg-raised hover:text-ink disabled:opacity-40"
         >
           {copied ? "Copied" : "Copy"}
         </button>
@@ -92,14 +92,14 @@ export default function TranscriptViewer({ segments, partial = null, autoScroll 
                 downloadTextFile("transcript.json", JSON.stringify(exportSegments, null, 2), "application/json");
               }
             }}
-            className="h-8 rounded-md px-2 text-[12px] uppercase text-[#8a8a8a] hover:bg-white/5 hover:text-white disabled:opacity-40"
+            className="h-8 rounded-md px-2 text-[12px] uppercase text-muted hover:bg-raised hover:text-ink disabled:opacity-40"
           >
             {kind}
           </button>
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 px-4 py-2">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-4 py-2">
         <MetaButton active={activeSpeakers.length === 0} onClick={() => setActiveSpeakers([])}>
           All
         </MetaButton>
@@ -113,7 +113,7 @@ export default function TranscriptViewer({ segments, partial = null, autoScroll 
             {speaker}
           </MetaButton>
         ))}
-        <span className="ml-auto text-[12px] text-[#5c5c5c]">
+        <span className="ml-auto text-[12px] text-faint">
           {languages.join(" · ")}
           {languages.length > 0 ? " · " : ""}
           {filtered ? `${visible.length} shown` : `${segments.length} segments`}
@@ -130,7 +130,7 @@ export default function TranscriptViewer({ segments, partial = null, autoScroll 
         className="min-h-0 flex-1 overflow-y-auto"
       >
         {visible.length === 0 ? (
-          <p className="px-5 py-10 text-[13px] text-[#6f6f6f]">Nothing matches that search.</p>
+          <p className="px-5 py-10 text-[13px] text-faint">Nothing matches that search.</p>
         ) : (
           visible.map((segment) => {
             const speakerIndex = Math.max(0, speakers.indexOf(segment.speaker));
@@ -139,19 +139,19 @@ export default function TranscriptViewer({ segments, partial = null, autoScroll 
             return (
               <article
                 key={segment.id}
-                className={`grid grid-cols-[88px_minmax(0,1fr)] gap-3 border-b border-white/[0.06] px-4 py-3 ${
-                  isPartial ? "bg-white/[0.03]" : ""
+                className={`grid grid-cols-[88px_minmax(0,1fr)] gap-3 border-b border-line px-4 py-3 ${
+                  isPartial ? "bg-raised" : ""
                 }`}
               >
                 <div className="pt-0.5">
                   <p className="truncate text-[12px] font-medium" style={{ color }}>
                     {segment.speaker.replace("SPEAKER_", "S")}
                   </p>
-                  <p className="mt-1 font-mono text-[11px] text-[#5c5c5c]">{formatTimestamp(segment.start)}</p>
+                  <p className="mt-1 font-mono text-[11px] text-faint">{formatTimestamp(segment.start)}</p>
                 </div>
                 <div>
-                  <p className="text-[14px] leading-6 text-[#e7e7e7]">{segment.text}</p>
-                  <p className="mt-1 text-[11px] text-[#5c5c5c]">
+                  <p className="text-[14px] leading-6 text-ink">{segment.text}</p>
+                  <p className="mt-1 text-[11px] text-faint">
                     {segment.language}
                     {isPartial ? " · listening" : ""}
                   </p>
@@ -180,7 +180,7 @@ function MetaButton({
     <button
       type="button"
       onClick={onClick}
-      className={`h-6 rounded-md px-2 text-[12px] ${active ? "bg-white/10 text-white" : "text-[#737373] hover:text-[#cfcfcf]"}`}
+      className={`h-6 rounded-md px-2 text-[12px] ${active ? "bg-raised text-ink" : "text-faint hover:text-ink"}`}
       style={active && color ? { color } : undefined}
     >
       {children}

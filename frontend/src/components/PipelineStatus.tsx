@@ -44,7 +44,7 @@ export function PipelineStatus({
   fileName?: string;
 }) {
   if (status === "failed") {
-    return <p className="text-[13px] text-[#f0a8a8]">Transcription stopped before it finished.</p>;
+    return <p className="text-[13px] text-danger">Transcription stopped before it finished.</p>;
   }
 
   const current = Math.max(0, stageIndex(status));
@@ -58,18 +58,18 @@ export function PipelineStatus({
 
   return (
     <div className="w-full max-w-[460px]">
-      {fileName && <p className="truncate text-[13px] text-[#8a8a8a]">{fileName}</p>}
-      <h2 className="mt-2 text-[28px] font-medium tracking-tight text-white">{title}</h2>
-      <p className="mt-3 max-w-[420px] text-[14px] leading-6 text-[#9a9a9a]">{detail}</p>
+      {fileName && <p className="truncate text-[13px] text-muted">{fileName}</p>}
+      <h2 className="mt-2 text-[28px] font-medium tracking-tight text-ink">{title}</h2>
+      <p className="mt-3 max-w-[420px] text-[14px] leading-6 text-muted">{detail}</p>
 
       <div className="mt-8">
-        <div className="mb-2 flex items-center justify-between text-[12px] text-[#8a8a8a]">
+        <div className="mb-2 flex items-center justify-between text-[12px] text-muted">
           <span>Overall</span>
-          <span className="font-mono text-[13px] text-white">{percent}%</span>
+          <span className="font-mono text-[13px] text-ink">{percent}%</span>
         </div>
-        <div className="h-2 overflow-hidden rounded-full bg-white/10">
+        <div className="h-2 overflow-hidden rounded-full bg-raised">
           <div
-            className="h-full rounded-full bg-white transition-[width] duration-500"
+            className="h-full rounded-full bg-accent transition-[width] duration-500"
             style={{ width: `${bar}%` }}
           />
         </div>
@@ -83,15 +83,15 @@ export function PipelineStatus({
             <li
               key={step.key}
               aria-current={running ? "step" : undefined}
-              className={`flex items-center gap-3 rounded-lg px-2 py-2.5 ${running ? "bg-white/[0.04]" : ""}`}
+              className={`flex items-center gap-3 rounded-lg px-2 py-2.5 ${running ? "bg-raised" : ""}`}
             >
               <span
                 className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
                   done
-                    ? "border-white bg-white text-black"
+                    ? "border-accent bg-accent text-accent-ink"
                     : running
-                      ? "border-white/40 text-white"
-                      : "border-white/15 text-[#5c5c5c]"
+                      ? "border-ink/40 text-ink"
+                      : "border-line text-faint"
                 }`}
               >
                 {done ? (
@@ -102,7 +102,7 @@ export function PipelineStatus({
                   <span className="text-[10px]">{index + 1}</span>
                 )}
               </span>
-              <span className={`text-[13px] ${running || done ? "text-white" : "text-[#6a6a6a]"}`}>{step.label}</span>
+              <span className={`text-[13px] ${running || done ? "text-ink" : "text-faint"}`}>{step.label}</span>
             </li>
           );
         })}

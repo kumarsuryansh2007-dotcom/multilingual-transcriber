@@ -1,9 +1,10 @@
 "use client";
 
-import { Mic, Pause, Play, Square } from "lucide-react";
+import { ArrowLeft, Mic, Pause, Play, Square, Upload } from "lucide-react";
 import { useState } from "react";
 import { AudioUploader } from "@/components/AudioUploader";
 import { LanguageSelector } from "@/components/LanguageSelector";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { PipelineStatus } from "@/components/PipelineStatus";
 import { SummaryStudio } from "@/components/SummaryStudio";
 import TranscriptViewer from "@/components/TranscriptViewer";
@@ -12,12 +13,12 @@ import { useLiveTranscription } from "@/hooks/use-live-transcription";
 import { useTranscriptionJob } from "@/hooks/use-transcription-job";
 import { formatElapsed } from "@/lib/format";
 import type { LanguageSelection, SummaryLanguage, SummaryResult, SummaryStyle } from "@/types/transcript";
-import { defaultLanguageSelection, selectionError } from "@/types/transcript";
+import { SINGLE_LANGUAGES, defaultLanguageSelection, selectionError } from "@/types/transcript";
 
-type WorkspaceTab = "upload" | "live";
+type Screen = "home" | "upload" | "live";
 
 export default function Workspace() {
-  const [tab, setTab] = useState<WorkspaceTab>("upload");
+  const [screen, setScreen] = useState<Screen>("home");
   const [selection, setSelection] = useState<LanguageSelection>(defaultLanguageSelection);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [summaryLanguage, setSummaryLanguage] = useState<SummaryLanguage>("en");
@@ -31,173 +32,290 @@ export default function Workspace() {
   const controlsLocked = upload.isProcessing || live.phase !== "idle";
 
   const uploadRunning =
-    tab === "upload" &&
-    upload.job !== null &&
-    upload.job.status !== "completed" &&
-    upload.job.status !== "failed";
-  const showUploadResults = tab === "upload" && upload.job?.status === "completed" && upload.job.segments.length > 0;
-  const showLiveResults = tab === "live" && (live.segments.length > 0 || live.partial !== null);
-  const hasDocument = showUploadResults || showLiveResults;
-  const activeSegments = showLiveResults ? live.segments : showUploadResults ? upload.job?.segments ?? [] : [];
-  const activeSummary = tab === "live" ? liveSummary : uploadSummary;
+    upload.job !== null && upload.job.status !== "completed" && upload.job.status !== "failed";
+  const showUploadResults = upload.job?.status === "completed" && upload.job.segments.length > 0;
+  const showLiveResults = live.segments.length > 0 || live.partial !== null;
+  const finishedUpload = upload.job?.status === "completed" || upload.job?.status === "failed";
 
   const transcribe = () => {
-    if (!audioFile || languageIssue) return;
+    if (!audioFile || languageIssue || upload.isProcessing) return;
     setUploadSummary(null);
     void upload.start(audioFile, selection);
   };
 
+  const startNewAudio = () => {
+    if (upload.isProcessing) return;
+    setAudioFile(null);
+    setUploadSummary(null);
+    upload.reset();
+    setScreen("upload");
+  };
+
+  if (screen === "home") {
+    return (
+      <HomeScreen
+        liveRunning={live.phase !== "idle"}
+        onUpload={() => setScreen("upload")}
+        onLive={() => setScreen("live")}
+      />
+    );
+  }
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#0c0c0c] text-[#ececec] md:h-screen md:flex-row md:overflow-hidden">
-      <aside className="flex w-full shrink-0 flex-col border-b border-white/10 md:h-screen md:w-[272px] md:overflow-y-auto md:border-b-0 md:border-r">
-        <div className="flex h-12 items-center px-4">
-          <span className="text-[13px] font-medium tracking-tight">Summarizer</span>
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      <header className="mx-auto flex h-14 w-full max-w-[920px] items-center justify-between px-6">
+        <button
+          type="button"
+          onClick={() => setScreen("home")}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted hover:bg-raised hover:text-ink"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Home
+        </button>
+        <div className="flex items-center gap-2">
+        {screen === "upload" && finishedUpload ? (
+          <button
+            type="button"
+            onClick={startNewAudio}
+            disabled={upload.isProcessing}
+            className="h-8 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-ink hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            New audio
+          </button>
+        ) : screen === "live" && showLiveResults ? (
+          <LiveActions
+            phase={live.phase}
+            disabled={upload.isProcessing || Boolean(languageIssue)}
+            onStart={() => {
+              setLiveSummary(null);
+              void live.start();
+            }}
+            onPause={live.pause}
+            onResume={live.resume}
+            onStop={live.stop}
+          />
+        ) : null}
+          <ThemeToggle />
         </div>
+      </header>
 
-        <nav className="flex gap-1 px-3 md:flex-col" role="tablist">
-          {(
-            [
-              ["upload", "Upload"],
-              ["live", "Live"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => setTab(id)}
-              className={`flex h-8 flex-1 items-center rounded-md px-2.5 text-left text-[13px] md:flex-none ${
-                tab === id ? "bg-white/10 text-white" : "text-[#8a8a8a] hover:bg-white/5 hover:text-[#d6d6d6]"
-              }`}
-            >
-              {label}
-              {id === "live" && live.phase !== "idle" && (
-                <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#3dd68c]" />
-              )}
-            </button>
-          ))}
-        </nav>
+      {upload.error && screen === "upload" && (
+        <p className="mx-auto w-full max-w-[920px] px-6 pb-2 text-center text-[13px] text-danger">{upload.error}</p>
+      )}
+      {live.error && screen === "live" && (
+        <p className="mx-auto w-full max-w-[920px] px-6 pb-2 text-center text-[13px] text-danger">{live.error}</p>
+      )}
 
-        <div className="px-4 py-4 md:mt-2">
-          <LanguageSelector value={selection} disabled={controlsLocked} onChange={setSelection} />
-          {languageIssue && <p className="mt-2 text-[12px] text-[#e3c48a]">{languageIssue}</p>}
+      {screen === "upload" && uploadRunning && upload.job ? (
+        <div className="flex flex-1 items-center justify-center px-6 py-16">
+          <PipelineStatus status={upload.job.status} progress={upload.job.progress} fileName={audioFile?.name} />
         </div>
-      </aside>
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4">
-          <div className="min-w-0">
-            <p className="truncate text-[13px] text-[#ececec]">{tab === "upload" ? "Upload" : "Live"}</p>
-            <p className="truncate text-[12px] text-[#6f6f6f]">
-              {tab === "upload"
-                ? audioFile
-                  ? audioFile.name
-                  : "Add a recording"
-                : live.statusText}
+      ) : screen === "upload" && showUploadResults && upload.job ? (
+        <div className="mx-auto grid h-[calc(100vh-4.5rem)] w-full max-w-[1100px] px-6 pb-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+          <TranscriptViewer segments={upload.job.segments} />
+          <SummaryStudio
+            segments={upload.job.segments}
+            jobId={upload.job.job_id}
+            summary={uploadSummary}
+            summaryLanguage={summaryLanguage}
+            summaryStyle={summaryStyle}
+            onSummaryLanguage={setSummaryLanguage}
+            onSummaryStyle={setSummaryStyle}
+            onSummary={setUploadSummary}
+          />
+        </div>
+      ) : screen === "upload" ? (
+        <div className="flex flex-1 justify-center px-6 py-10">
+          <div className="w-full max-w-[440px]">
+            <h1 className="text-center text-[28px] font-medium tracking-tight text-ink">Upload a recording</h1>
+            <p className="mt-2 text-center text-[13px] leading-6 text-muted">
+              Speakers and text come back first. You can ask for a summary after.
             </p>
-          </div>
-          {tab === "upload" ? (
+            <div className="mt-8 rounded-xl border border-line bg-surface p-4 shadow-sm shadow-black/5">
+              <LanguageSelector value={selection} disabled={controlsLocked} onChange={setSelection} />
+              {languageIssue && <p className="mt-2 text-[12px] text-warn">{languageIssue}</p>}
+            </div>
+            <div className="mt-4">
+              <AudioUploader
+                audioFile={audioFile}
+                disabled={upload.isProcessing}
+                onFileSelect={(file) => {
+                  upload.setError(null);
+                  setAudioFile(file);
+                }}
+                onFileClear={() => setAudioFile(null)}
+                onValidationError={upload.setError}
+              />
+            </div>
             <button
               type="button"
               onClick={transcribe}
               disabled={!audioFile || upload.isProcessing || Boolean(languageIssue) || live.phase !== "idle"}
-              className="h-8 shrink-0 rounded-md bg-white px-3 text-[13px] font-medium text-black hover:bg-[#e7e7e7] disabled:cursor-not-allowed disabled:bg-white/15 disabled:text-white/35"
+              className="mt-4 h-10 w-full rounded-md bg-accent text-[13px] font-medium text-accent-ink hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {upload.isProcessing ? "Working" : "Transcribe"}
             </button>
-          ) : (
-            <LiveActions
-              phase={live.phase}
-              disabled={upload.isProcessing || Boolean(languageIssue)}
-              onStart={() => {
-                setLiveSummary(null);
-                void live.start();
-              }}
-              onPause={live.pause}
-              onResume={live.resume}
-              onStop={live.stop}
-            />
-          )}
-        </header>
-
-        {upload.error && tab === "upload" && (
-          <p className="border-b border-white/10 px-4 py-2 text-[13px] text-[#f0a8a8]">{upload.error}</p>
-        )}
-        {live.error && tab === "live" && (
-          <p className="border-b border-white/10 px-4 py-2 text-[13px] text-[#f0a8a8]">{live.error}</p>
-        )}
-        {tab === "upload" && live.phase !== "idle" && (
-          <p className="border-b border-white/10 px-4 py-2 text-[12px] text-[#e3c48a]">
-            Live transcription is still running.
-          </p>
-        )}
-
-        {uploadRunning && upload.job ? (
-          <div className="flex flex-1 items-center justify-center px-8 py-16">
-            <PipelineStatus status={upload.job.status} progress={upload.job.progress} fileName={audioFile?.name} />
           </div>
-        ) : hasDocument ? (
-          <div className="grid min-h-[70vh] flex-1 overflow-hidden lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_320px]">
+        </div>
+      ) : showLiveResults ? (
+        <div className="mx-auto flex h-[calc(100vh-4.5rem)] w-full max-w-[1100px] flex-col px-6 pb-6">
+          <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
             <TranscriptViewer
-              segments={activeSegments}
-              partial={showLiveResults ? live.partial : null}
-              autoScroll={showLiveResults && (live.phase === "recording" || live.phase === "stopping")}
+              segments={live.segments}
+              partial={live.partial}
+              autoScroll={live.phase === "recording" || live.phase === "stopping"}
             />
             <SummaryStudio
-              segments={showLiveResults && live.partial ? [...live.segments, live.partial] : activeSegments}
-              jobId={showUploadResults ? upload.job?.job_id : null}
-              summary={activeSummary}
+              segments={live.partial ? [...live.segments, live.partial] : live.segments}
+              summary={liveSummary}
               summaryLanguage={summaryLanguage}
               summaryStyle={summaryStyle}
               onSummaryLanguage={setSummaryLanguage}
               onSummaryStyle={setSummaryStyle}
-              onSummary={tab === "live" ? setLiveSummary : setUploadSummary}
+              onSummary={setLiveSummary}
             />
           </div>
-        ) : (
-          <div className="flex flex-1 items-start px-8 py-14 md:px-16">
-            {tab === "upload" ? (
-              <div className="w-full max-w-[480px]">
-                <h1 className="text-[22px] font-medium tracking-tight text-white">Transcribe a recording</h1>
-                <p className="mt-2 text-[13px] leading-6 text-[#8a8a8a]">
-                  Speakers and text come back first. Ask for a summary after, in whatever language you want to read it.
-                </p>
-                <div className="mt-8">
-                  <AudioUploader
-                    audioFile={audioFile}
-                    disabled={upload.isProcessing}
-                    onFileSelect={(file) => {
-                      upload.setError(null);
-                      setAudioFile(file);
-                    }}
-                    onFileClear={() => setAudioFile(null)}
-                    onValidationError={upload.setError}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="w-full max-w-[480px]">
-                <p className="font-mono text-[40px] font-medium tracking-tight text-white">{formatElapsed(live.elapsedMs)}</p>
-                <p className="mt-2 text-[13px] text-[#8a8a8a]">{live.statusText}</p>
-                <div className="mt-8 max-w-[280px]">
-                  <Waveform levels={live.levels} active={live.phase === "recording"} />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {tab === "live" && hasDocument && (
-          <div className="flex items-center gap-4 border-t border-white/10 px-4 py-2">
-            <span className="font-mono text-[13px] text-[#d4d4d4]">{formatElapsed(live.elapsedMs)}</span>
+          <div className="mt-4 flex items-center gap-4">
+            <span className="font-mono text-[13px] text-ink">{formatElapsed(live.elapsedMs)}</span>
             <div className="min-w-0 flex-1">
               <Waveform levels={live.levels} active={live.phase === "recording"} />
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="flex flex-1 justify-center px-6 py-10">
+          <div className="w-full max-w-[440px]">
+            <p className="text-center font-mono text-[40px] font-medium tracking-tight text-ink">
+              {formatElapsed(live.elapsedMs)}
+            </p>
+            <p className="mt-2 text-center text-[13px] text-muted">{live.statusText}</p>
+            <div className="mx-auto mt-8 max-w-[280px]">
+              <Waveform levels={live.levels} active={live.phase === "recording"} />
+            </div>
+            <div className="mt-8 rounded-xl border border-line bg-surface p-4 shadow-sm shadow-black/5">
+              <LanguageSelector value={selection} disabled={controlsLocked} onChange={setSelection} />
+              {languageIssue && <p className="mt-2 text-[12px] text-warn">{languageIssue}</p>}
+            </div>
+            <div className="mt-4 flex justify-center">
+              <LiveActions
+                phase={live.phase}
+                disabled={upload.isProcessing || Boolean(languageIssue)}
+                onStart={() => {
+                  setLiveSummary(null);
+                  void live.start();
+                }}
+                onPause={live.pause}
+                onResume={live.resume}
+                onStop={live.stop}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function HomeScreen({
+  liveRunning,
+  onUpload,
+  onLive,
+}: {
+  liveRunning: boolean;
+  onUpload: () => void;
+  onLive: () => void;
+}) {
+  return (
+    <main className="relative flex min-h-screen flex-col overflow-hidden bg-canvas text-ink">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,var(--line)_1px,transparent_1px),linear-gradient(to_bottom,var(--line)_1px,transparent_1px)] bg-[size:64px_64px] opacity-60 [mask-image:radial-gradient(ellipse_at_center,black_20%,transparent_72%)]"
+      />
+      <div aria-hidden className="pointer-events-none absolute left-1/2 top-0 h-72 w-[36rem] -translate-x-1/2 rounded-full bg-[radial-gradient(circle,rgba(92,122,184,0.22),transparent_68%)]" />
+
+      <header className="relative flex items-center justify-between px-6 py-5">
+        <div className="flex items-center gap-2.5">
+          <span className="grid h-7 w-7 place-items-center rounded-md bg-accent text-[12px] font-medium text-accent-ink">S</span>
+          <span className="text-[13px] font-medium">Summarizer</span>
+        </div>
+        <ThemeToggle />
+      </header>
+
+      <div className="relative mx-auto flex w-full max-w-[760px] flex-1 flex-col items-center justify-center px-6 pb-16">
+        <p className="rounded-full border border-line bg-surface px-3 py-1 text-[12px] text-muted shadow-sm shadow-black/5">
+          Runs locally · speaker labels · summary when you ask
+        </p>
+        <h1 className="mt-6 text-center text-[40px] font-medium tracking-tight text-ink">
+          What do you want to transcribe?
+        </h1>
+        <p className="mt-3 max-w-[460px] text-center text-[15px] leading-6 text-muted">
+          A lecture already recorded, or a conversation happening now. The transcript comes back with who said what.
+        </p>
+
+        <div className="mt-10 grid w-full gap-4 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={onUpload}
+            className="group rounded-2xl border border-line bg-surface p-4 text-left shadow-sm shadow-black/5 transition hover:-translate-y-0.5 hover:border-ink/20"
+          >
+            <div className="flex items-center gap-2 text-[13px] text-muted">
+              <Upload className="h-3.5 w-3.5" />
+              File
+            </div>
+            <div className="mt-4 space-y-2 rounded-xl border border-line bg-canvas px-3 py-3">
+              <SampleLine speaker="S00" time="00:12" text="The second section covers the dates we agreed on." />
+              <SampleLine speaker="S01" time="01:04" text="Can we keep each speaker on their own line?" />
+            </div>
+            <p className="mt-4 text-[15px] font-medium text-ink">Upload a recording</p>
+            <p className="mt-1 text-[13px] leading-5 text-muted">A lecture, meeting, or audio file already on your computer.</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onLive}
+            className="group rounded-2xl border border-line bg-surface p-4 text-left shadow-sm shadow-black/5 transition hover:-translate-y-0.5 hover:border-ink/20"
+          >
+            <div className="flex items-center justify-between text-[13px] text-muted">
+              <span className="inline-flex items-center gap-2">
+                <Mic className="h-3.5 w-3.5" />
+                Microphone
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[12px]">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                {liveRunning ? "In progress" : "Ready"}
+              </span>
+            </div>
+            <div className="mt-4 flex h-[92px] items-end justify-center gap-[3px] rounded-xl border border-line bg-canvas px-4">
+              {[10, 18, 28, 16, 36, 22, 40, 14, 30, 20, 34, 12, 24, 18].map((height, index) => (
+                <span key={index} className="w-[3px] rounded-full bg-ink/70" style={{ height }} />
+              ))}
+            </div>
+            <p className="mt-4 text-[15px] font-medium text-ink">Live transcript</p>
+            <p className="mt-1 text-[13px] leading-5 text-muted">
+              {liveRunning ? "A session is still running. Open it to continue." : "Caption speech from the microphone as it happens."}
+            </p>
+          </button>
+        </div>
+
+        <ul className="mt-8 flex flex-wrap justify-center gap-1.5">
+          {SINGLE_LANGUAGES.map((language) => (
+            <li key={language.code} className="rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-muted">
+              {language.label}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </main>
+  );
+}
+
+function SampleLine({ speaker, time, text }: { speaker: string; time: string; text: string }) {
+  return (
+    <p className="flex gap-2 text-left text-[11px] leading-4">
+      <span className="w-7 shrink-0 font-medium text-ink/70">{speaker}</span>
+      <span className="w-9 shrink-0 font-mono text-faint">{time}</span>
+      <span className="text-muted">{text}</span>
+    </p>
   );
 }
 
@@ -222,7 +340,7 @@ function LiveActions({
         type="button"
         onClick={onStart}
         disabled={phase === "connecting" || disabled}
-        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white px-3 text-[13px] font-medium text-black hover:bg-[#e7e7e7] disabled:bg-white/15 disabled:text-white/35"
+        className="inline-flex h-10 items-center gap-1.5 rounded-md bg-accent px-4 text-[13px] font-medium text-accent-ink hover:opacity-90 disabled:opacity-40"
       >
         <Mic className="h-3.5 w-3.5" />
         {phase === "connecting" ? "Connecting" : "Start"}
@@ -236,7 +354,7 @@ function LiveActions({
         <button
           type="button"
           onClick={onResume}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/10 px-3 text-[13px] text-[#ececec] hover:bg-white/5"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line px-3 text-[13px] text-ink hover:bg-raised"
         >
           <Play className="h-3.5 w-3.5" />
           Resume
@@ -246,7 +364,7 @@ function LiveActions({
           type="button"
           onClick={onPause}
           disabled={phase === "stopping"}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/10 px-3 text-[13px] text-[#ececec] hover:bg-white/5 disabled:opacity-40"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line px-3 text-[13px] text-ink hover:bg-raised disabled:opacity-40"
         >
           <Pause className="h-3.5 w-3.5" />
           Pause
@@ -256,7 +374,7 @@ function LiveActions({
         type="button"
         onClick={onStop}
         disabled={phase === "stopping"}
-        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white px-3 text-[13px] font-medium text-black disabled:opacity-40"
+        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-ink disabled:opacity-40"
       >
         <Square className="h-3.5 w-3.5" />
         {phase === "stopping" ? "Stopping" : "Stop"}
