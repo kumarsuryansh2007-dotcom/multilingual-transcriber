@@ -12,10 +12,16 @@ from typing import Optional
 from app.core.config import settings
 
 inference_lock = threading.Lock()
+_whisper_lock = threading.Lock()
+_diarize_lock = threading.Lock()
+_speaker_embedding_lock = threading.Lock()
 
 _whisper_model = None
 _faster_whisper_model = None
 _diarize_model = None
+_diarize_device: Optional[str] = None
+_speaker_embedding_model = None
+_speaker_embedding_failed = False
 
 
 def clear_gpu_cache() -> None:
@@ -24,7 +30,9 @@ def clear_gpu_cache() -> None:
         import torch
 
         if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+            for idx in range(torch.cuda.device_count()):
+                with torch.cuda.device(idx):
+                    torch.cuda.empty_cache()
     except Exception:
         return
 
@@ -34,28 +42,80 @@ def has_hf_token() -> bool:
     return bool(token) and token != "your_huggingface_token_here"
 
 
+def has_multi_gpu() -> bool:
+    if not (settings.DEVICE or "").strip().startswith("cuda"):
+        return False
+    try:
+        import torch
+
+        return torch.cuda.is_available() and torch.cuda.device_count() > 1
+    except Exception:
+        return False
+
+
+def get_diarize_device() -> str:
+    if has_multi_gpu():
+        return "cuda:1"
+    return resolve_device(settings.DEVICE)
+
+
+def resolve_device(preferred: Optional[str] = None) -> str:
+    """Return a usable torch device string, falling back to CPU if CUDA is unavailable."""
+    target = (preferred or settings.DEVICE or "cpu").strip()
+    if target.startswith("cuda"):
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                return target
+        except Exception:
+            pass
+        return "cpu"
+    return target
+
+
+def _whisper_device_and_compute() -> tuple[str, int, str]:
+    resolved = resolve_device(settings.DEVICE)
+    if resolved.startswith("cuda"):
+        device_index = 0
+        if ":" in resolved:
+            try:
+                device_index = int(resolved.split(":", 1)[1])
+            except ValueError:
+                device_index = 0
+        return "cuda", device_index, settings.COMPUTE_TYPE
+    compute_type = "int8" if settings.COMPUTE_TYPE == "float16" else settings.COMPUTE_TYPE
+    return "cpu", 0, compute_type
+
+
 def get_whisper_model():
     """Singleton WhisperX pipeline. Silero VAD is used when this build supports it."""
     global _whisper_model
     if _whisper_model is not None:
         return _whisper_model
 
-    import whisperx
+    with _whisper_lock:
+        if _whisper_model is not None:
+            return _whisper_model
 
-    load_kwargs = {
-        "device": settings.DEVICE,
-        "compute_type": settings.COMPUTE_TYPE,
-        "asr_options": {"beam_size": 1},
-    }
-    try:
-        _whisper_model = whisperx.load_model(
-            settings.WHISPER_MODEL,
-            vad_method="silero",
-            **load_kwargs,
-        )
-    except TypeError:
-        _whisper_model = whisperx.load_model(settings.WHISPER_MODEL, **load_kwargs)
-    return _whisper_model
+        import whisperx
+
+        device, device_index, compute_type = _whisper_device_and_compute()
+        load_kwargs = {
+            "device": device,
+            "device_index": device_index,
+            "compute_type": compute_type,
+            "asr_options": {"beam_size": 1},
+        }
+        try:
+            _whisper_model = whisperx.load_model(
+                settings.WHISPER_MODEL,
+                vad_method="silero",
+                **load_kwargs,
+            )
+        except TypeError:
+            _whisper_model = whisperx.load_model(settings.WHISPER_MODEL, **load_kwargs)
+        return _whisper_model
 
 
 def get_faster_whisper_model():
@@ -76,27 +136,106 @@ def get_faster_whisper_model():
         print("[WARN] WhisperX did not expose its faster-whisper model; loading a second copy.")
         from faster_whisper import WhisperModel
 
+        device, device_index, compute_type = _whisper_device_and_compute()
         _faster_whisper_model = WhisperModel(
             settings.WHISPER_MODEL,
-            device=settings.DEVICE,
-            compute_type=settings.COMPUTE_TYPE,
+            device=device,
+            device_index=device_index,
+            compute_type=compute_type,
         )
     return _faster_whisper_model
 
 
-def get_diarize_model():
-    global _diarize_model
-    if _diarize_model is None:
+def get_diarize_model(device: Optional[str] = None):
+    global _diarize_model, _diarize_device
+    target_device = resolve_device(device or get_diarize_device())
+    if _diarize_model is not None and _diarize_device == target_device:
+        return _diarize_model
+
+    with _diarize_lock:
+        if _diarize_model is not None and _diarize_device == target_device:
+            return _diarize_model
+
         from whisperx.diarize import DiarizationPipeline
 
         from app.services.diarization import tune_diarization_pipeline
 
         _diarize_model = DiarizationPipeline(
             token=settings.HF_TOKEN,
-            device=settings.DEVICE,
+            device=target_device,
         )
+        _diarize_device = target_device
         tune_diarization_pipeline(_diarize_model)
-    return _diarize_model
+        print(f"[INFO] Loaded pyannote diarization pipeline on {target_device}")
+        return _diarize_model
+
+
+def prewarm_models() -> None:
+    """Optionally pre-warm WhisperX and pyannote models on startup."""
+    print("[INFO] Pre-warming ASR and diarization models...")
+    try:
+        get_whisper_model()
+        print("[INFO] WhisperX model pre-warmed.")
+    except Exception as exc:
+        print(f"[WARN] WhisperX pre-warm failed: {exc}")
+
+    if has_hf_token():
+        try:
+            get_diarize_model()
+            print("[INFO] Pyannote diarization model pre-warmed.")
+        except Exception as exc:
+            print(f"[WARN] Pyannote diarization pre-warm failed: {exc}")
+    else:
+        print("[INFO] HF_TOKEN not configured; skipping pyannote pre-warm.")
+
+    clear_gpu_cache()
+
+
+def get_speaker_embedding_model():
+    """Thread-safe lazy singleton for live speaker embedding extraction."""
+    global _speaker_embedding_model, _speaker_embedding_failed
+    if _speaker_embedding_model is not None:
+        return _speaker_embedding_model
+    if _speaker_embedding_failed:
+        return None
+
+    with _speaker_embedding_lock:
+        if _speaker_embedding_model is not None:
+            return _speaker_embedding_model
+        if _speaker_embedding_failed:
+            return None
+
+        if not has_hf_token():
+            print("[WARN] HF_TOKEN is not set; live speaker separation disabled (using SPEAKER_00).")
+            _speaker_embedding_failed = True
+            return None
+
+        try:
+            import torch
+            from pyannote.audio import Inference, Model
+
+            try:
+                model = Model.from_pretrained(
+                    "pyannote/wespeaker-voxceleb-resnet34-LM",
+                    token=settings.HF_TOKEN,
+                )
+            except TypeError:
+                model = Model.from_pretrained(
+                    "pyannote/wespeaker-voxceleb-resnet34-LM",
+                    use_auth_token=settings.HF_TOKEN,
+                )
+
+            if model is None:
+                raise RuntimeError("Model.from_pretrained returned None")
+
+            device = torch.device(resolve_device(settings.DEVICE))
+            _speaker_embedding_model = Inference(model, window="whole", device=device)
+            print(f"[INFO] Loaded live speaker embedding model on {device}")
+            return _speaker_embedding_model
+        except Exception as exc:
+            print(f"[WARN] Could not load live speaker embedding model (using SPEAKER_00): {exc}")
+            _speaker_embedding_failed = True
+            return None
 
 
 def reset_detected_language(model) -> None:

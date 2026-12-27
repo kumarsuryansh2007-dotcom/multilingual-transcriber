@@ -26,7 +26,16 @@ export function languageFormFields(selection: LanguageSelection): {
   return { mode: "multi", language: "custom", languages: selection.languages.join(",") };
 }
 
-export function buildWebSocketUrl(selection: LanguageSelection, format: "pcm" | "webm" = "pcm"): string {
+export interface LiveSessionOptions {
+  enableDiarization?: boolean;
+  enableCleanup?: boolean;
+}
+
+export function buildWebSocketUrl(
+  selection: LanguageSelection,
+  format: "pcm" | "webm" = "pcm",
+  options: LiveSessionOptions = {}
+): string {
   const base = apiBase();
   const url = new URL(base.includes("://") ? base : `http://${base}`);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -37,10 +46,20 @@ export function buildWebSocketUrl(selection: LanguageSelection, format: "pcm" | 
   url.searchParams.set("language", fields.language);
   if (fields.languages) url.searchParams.set("languages", fields.languages);
   url.searchParams.set("format", format);
+  if (options.enableDiarization !== undefined) {
+    url.searchParams.set("enable_diarization", String(options.enableDiarization));
+  }
+  if (options.enableCleanup !== undefined) {
+    url.searchParams.set("enable_cleanup", String(options.enableCleanup));
+  }
   return url.toString();
 }
 
-export function liveConfigMessage(selection: LanguageSelection, format: "pcm" | "webm"): string {
+export function liveConfigMessage(
+  selection: LanguageSelection,
+  format: "pcm" | "webm",
+  options: LiveSessionOptions = {}
+): string {
   const fields = languageFormFields(selection);
   return JSON.stringify({
     type: "config",
@@ -48,6 +67,8 @@ export function liveConfigMessage(selection: LanguageSelection, format: "pcm" | 
     language: fields.language,
     languages: fields.languages ? fields.languages.split(",") : [],
     format,
+    enable_diarization: options.enableDiarization ?? true,
+    enable_cleanup: options.enableCleanup ?? true,
   });
 }
 
@@ -104,12 +125,21 @@ export async function requestSummary(input: {
     summary_style: input.summaryStyle,
   };
 
-  if (input.segments && input.segments.length > 0 && !input.jobId) {
-    payload.segments = input.segments;
+  const cleanSegments = input.segments?.map(({ id, speaker, language, start, end, text }) => ({
+    id,
+    speaker,
+    language,
+    start,
+    end,
+    text,
+  }));
+
+  if (cleanSegments && cleanSegments.length > 0 && !input.jobId) {
+    payload.segments = cleanSegments;
   } else if (input.jobId) {
     payload.job_id = input.jobId;
-  } else if (input.segments) {
-    payload.segments = input.segments;
+  } else if (cleanSegments) {
+    payload.segments = cleanSegments;
   }
 
   const response = await fetch(`${apiBase()}/api/summarize`, {

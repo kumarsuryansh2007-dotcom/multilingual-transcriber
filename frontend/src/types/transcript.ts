@@ -34,6 +34,8 @@ export interface TranscriptSegment {
   start: number;
   end: number;
   text: string;
+  polished?: boolean;
+  cleanupPending?: boolean;
 }
 
 export interface SummaryResult {
@@ -63,8 +65,25 @@ export interface JobStatusResponse {
 }
 
 export interface LiveServerMessage {
-  type: "ready" | "status" | "partial" | "final" | "partial_clear" | "done" | "error" | "pong";
+  type:
+    | "ready"
+    | "status"
+    | "partial"
+    | "final"
+    | "segment_final"
+    | "segment_polished"
+    | "partial_clear"
+    | "done"
+    | "error"
+    | "pong";
   segment?: TranscriptSegment;
+  segment_id?: string;
+  speaker?: string;
+  language?: string;
+  start?: number;
+  end?: number;
+  text?: string;
+  polished?: boolean;
   message?: string;
   state?: string;
 }

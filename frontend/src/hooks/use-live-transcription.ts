@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { buildWebSocketUrl, isLiveServerMessage, liveConfigMessage } from "@/lib/api";
+import { buildWebSocketUrl, isLiveServerMessage, liveConfigMessage, type LiveSessionOptions } from "@/lib/api";
 import { downsampleToPcm16, pcm16ToArrayBuffer, rmsLevel } from "@/lib/pcm";
 import type { LanguageSelection, TranscriptSegment } from "@/types/transcript";
 
@@ -15,9 +15,11 @@ function supportedRecorderMime(): string | null {
   return candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate)) ?? null;
 }
 
-export function useLiveTranscription(selection: LanguageSelection) {
+export function useLiveTranscription(selection: LanguageSelection, options: LiveSessionOptions = {}) {
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   const [phase, setPhase] = useState<LivePhase>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -40,6 +42,7 @@ export function useLiveTranscription(selection: LanguageSelection) {
   const startedAtRef = useRef(0);
   const accumulatedRef = useRef(0);
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const cleanupTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -73,6 +76,11 @@ export function useLiveTranscription(selection: LanguageSelection) {
     }
   };
 
+  const clearCleanupTimers = () => {
+    cleanupTimersRef.current.forEach((timer) => clearTimeout(timer));
+    cleanupTimersRef.current.clear();
+  };
+
   const releaseAudio = () => {
     sendingRef.current = false;
     meteringRef.current = false;
@@ -92,6 +100,7 @@ export function useLiveTranscription(selection: LanguageSelection) {
 
   const teardown = () => {
     stopHeartbeat();
+    clearCleanupTimers();
     releaseAudio();
     expectCloseRef.current = true;
     if (socketRef.current && socketRef.current.readyState < WebSocket.CLOSING) {
@@ -158,10 +167,57 @@ export function useLiveTranscription(selection: LanguageSelection) {
     }
     if (!isLiveServerMessage(parsed)) return;
 
-    if (parsed.type === "final" && parsed.segment) {
-      const segment = parsed.segment;
+    if ((parsed.type === "segment_final" || parsed.type === "final") && (parsed.segment || parsed.segment_id)) {
+      const baseSegment: TranscriptSegment = parsed.segment ?? {
+        id: parsed.segment_id || `live-seg-${Date.now()}`,
+        speaker: parsed.speaker || "SPEAKER_00",
+        language: parsed.language || "UN",
+        start: parsed.start ?? 0,
+        end: parsed.end ?? 0,
+        text: parsed.text || "",
+      };
+      const isPolished = Boolean(parsed.polished ?? baseSegment.polished);
+      const cleanupPending = Boolean(optionsRef.current.enableCleanup) && !isPolished;
+      const segment: TranscriptSegment = {
+        ...baseSegment,
+        polished: isPolished,
+        cleanupPending,
+      };
       setSegments((current) => (current.some((item) => item.id === segment.id) ? current : [...current, segment]));
       setPartial(null);
+
+      if (cleanupPending) {
+        const existingTimer = cleanupTimersRef.current.get(segment.id);
+        if (existingTimer) clearTimeout(existingTimer);
+        const timer = setTimeout(() => {
+          cleanupTimersRef.current.delete(segment.id);
+          setSegments((current) =>
+            current.map((item) => (item.id === segment.id ? { ...item, cleanupPending: false } : item))
+          );
+        }, 4500);
+        cleanupTimersRef.current.set(segment.id, timer);
+      }
+      return;
+    }
+    if (parsed.type === "segment_polished" && parsed.segment_id) {
+      const segmentId = parsed.segment_id;
+      const existingTimer = cleanupTimersRef.current.get(segmentId);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        cleanupTimersRef.current.delete(segmentId);
+      }
+      setSegments((current) =>
+        current.map((item) =>
+          item.id === segmentId
+            ? {
+                ...item,
+                text: parsed.text ?? item.text,
+                polished: true,
+                cleanupPending: false,
+              }
+            : item
+        )
+      );
       return;
     }
     if (parsed.type === "partial" && parsed.segment) {
@@ -194,6 +250,7 @@ export function useLiveTranscription(selection: LanguageSelection) {
 
   const start = async () => {
     if (phaseRef.current !== "idle") return;
+    clearCleanupTimers();
     setError(null);
     setSegments([]);
     setPartial(null);
@@ -224,7 +281,7 @@ export function useLiveTranscription(selection: LanguageSelection) {
         useRecorder = true;
       }
 
-      const socket = new WebSocket(buildWebSocketUrl(selectionRef.current, format));
+      const socket = new WebSocket(buildWebSocketUrl(selectionRef.current, format, optionsRef.current));
       socket.binaryType = "arraybuffer";
       socketRef.current = socket;
       expectCloseRef.current = false;
@@ -245,7 +302,7 @@ export function useLiveTranscription(selection: LanguageSelection) {
         setPhase("idle");
       };
       socket.onopen = () => {
-        socket.send(liveConfigMessage(selectionRef.current, format));
+        socket.send(liveConfigMessage(selectionRef.current, format, optionsRef.current));
         if (useRecorder && mimeType) attachRecorder(stream, socket, mimeType, audioContext);
         else attachPcm(stream, socket, audioContext);
         sendingRef.current = true;

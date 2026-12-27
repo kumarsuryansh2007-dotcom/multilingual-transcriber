@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import List
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -13,6 +14,10 @@ class Settings(BaseSettings):
 
     OLLAMA_URL: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "gemma3:4b"
+    LIVE_OLLAMA_MODEL: str = ""
+
+    LIVE_SPEAKER_THRESHOLD: float = 0.65
+    PREWARM_MODELS: bool = True
 
     UPLOAD_DIR: Path = BASE_DIR / "storage" / "uploads"
     OUTPUT_DIR: Path = BASE_DIR / "storage" / "outputs"
@@ -24,6 +29,12 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _default_live_ollama_model(self) -> "Settings":
+        if not (self.LIVE_OLLAMA_MODEL or "").strip():
+            self.LIVE_OLLAMA_MODEL = self.OLLAMA_MODEL
+        return self
 
 
 settings = Settings()

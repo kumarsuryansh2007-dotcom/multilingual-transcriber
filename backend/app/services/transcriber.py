@@ -1,3 +1,4 @@
+import concurrent.futures
 import gc
 from pathlib import Path
 from typing import List, Optional
@@ -18,16 +19,19 @@ from app.services.model_registry import (
     get_faster_whisper_model,
     get_whisper_model,
     has_hf_token,
+    has_multi_gpu,
     inference_lock,
     reset_detected_language,
+    resolve_device,
 )
 from app.services.transcript_store import save_transcript
 
 SAMPLE_RATE = 16000
+MULTI_TURN_MERGE_GAP_SECONDS = 1.75
 
 
 def _batch_size() -> int:
-    return 16 if settings.DEVICE == "cuda" else 4
+    return 16 if resolve_device(settings.DEVICE).startswith("cuda") else 4
 
 
 def _transcribe_slice(model, audio_slice: np.ndarray, language: Optional[str]) -> list[dict]:
@@ -88,27 +92,61 @@ def _diarize(audio: np.ndarray, job_id: str) -> Optional[list[dict]]:
     return turns
 
 
-def _transcribe_single(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> List[TranscriptSegment]:
-    """Full-file batched WhisperX, then map pyannote speakers onto segments."""
-    diarize_df = _diarize(audio, job_id)
-    job_store.update_status(job_id, "transcribing", progress=40)
+def _merge_consecutive_speaker_turns(
+    turns: list[dict],
+    max_gap_seconds: float = MULTI_TURN_MERGE_GAP_SECONDS,
+) -> list[dict]:
+    """Merge consecutive turns from the same speaker separated by short gaps."""
+    if not turns:
+        return []
+    ordered = sorted(turns, key=lambda item: (float(item["start"]), float(item["end"])))
+    merged: list[dict] = []
+    for turn in ordered:
+        start = float(turn["start"])
+        end = float(turn["end"])
+        speaker = str(turn["speaker"])
+        if merged and merged[-1]["speaker"] == speaker and (start - merged[-1]["end"]) <= max_gap_seconds:
+            merged[-1]["end"] = max(merged[-1]["end"], end)
+        else:
+            merged.append({"speaker": speaker, "start": start, "end": end})
+    return merged
 
+
+def _run_whisper_full(audio: np.ndarray, decode: DecodeConfig) -> dict:
     model = get_whisper_model()
     configure_asr_options(model, initial_prompt=decode.initial_prompt, multilingual=False)
-    result = model.transcribe(
+    return model.transcribe(
         audio,
         batch_size=_batch_size(),
         chunk_size=30,
         language=decode.language,
     )
-    clear_gpu_cache()
+
+
+def _transcribe_single(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> List[TranscriptSegment]:
+    """Full-file batched WhisperX, then map pyannote speakers onto segments."""
+    if has_multi_gpu() and has_hf_token():
+        job_store.update_status(job_id, "transcribing", progress=25)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            diarize_future = pool.submit(diarize_waveform, audio)
+            asr_future = pool.submit(_run_whisper_full, audio, decode)
+            diarize_turns = diarize_future.result()
+            result = asr_future.result()
+        clear_gpu_cache()
+        model = get_whisper_model()
+    else:
+        diarize_turns = _diarize(audio, job_id)
+        job_store.update_status(job_id, "transcribing", progress=40)
+        model = get_whisper_model()
+        result = _run_whisper_full(audio, decode)
+        clear_gpu_cache()
 
     detected = (decode.language or result.get("language") or "un").upper()
     raw_segments = result.get("segments", [])
-    if diarize_df:
+    if diarize_turns:
         raw_segments = assign_speakers(
             raw_segments,
-            diarize_df,
+            diarize_turns,
             audio,
             lambda audio_slice, language: _transcribe_slice(model, audio_slice, language or decode.language),
         )
@@ -119,7 +157,9 @@ def _transcribe_single(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> 
 def _transcribe_multi(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> List[TranscriptSegment]:
     """Diarize first, then transcribe each speaker turn so language can change."""
     turns = _diarize(audio, job_id) or []
-    if not turns:
+    if turns:
+        turns = _merge_consecutive_speaker_turns(turns, max_gap_seconds=MULTI_TURN_MERGE_GAP_SECONDS)
+    else:
         duration = len(audio) / SAMPLE_RATE
         turns = [{"speaker": "SPEAKER_00", "start": 0.0, "end": duration}]
 

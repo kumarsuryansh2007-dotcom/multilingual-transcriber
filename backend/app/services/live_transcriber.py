@@ -6,11 +6,13 @@ from typing import Optional
 import numpy as np
 
 from app.models.languages import DecodeConfig
+from app.services.live_polisher import polish_live_utterance
 from app.services.model_registry import (
     choose_language,
     get_faster_whisper_model,
     inference_lock,
 )
+from app.services.speaker_tracker import OnlineSpeakerTracker
 
 SAMPLE_RATE = 16000
 MIN_NEW_SAMPLES = 2 * SAMPLE_RATE
@@ -147,9 +149,18 @@ def _call_transcribe(model, audio: np.ndarray, kwargs: dict):
 class LiveSession:
     """Accumulates browser audio and publishes partial plus final segments."""
 
-    def __init__(self, decode: DecodeConfig, audio_format: str = "pcm") -> None:
+    def __init__(
+        self,
+        decode: DecodeConfig,
+        audio_format: str = "pcm",
+        enable_diarization: bool = True,
+        enable_cleanup: bool = True,
+    ) -> None:
         self.decode = decode
         self.audio_format = "webm" if audio_format == "webm" else "pcm"
+        self.enable_diarization = bool(enable_diarization)
+        self.enable_cleanup = bool(enable_cleanup)
+        self.speaker_tracker = OnlineSpeakerTracker()
         self.paused = False
         self.sample_count = 0
         self.processed_until = 0
@@ -163,11 +174,30 @@ class LiveSession:
         self._partial_open = False
         self._model_announced = False
         self._busy = False
+        self._cleanup_tasks: set[asyncio.Task] = set()
 
-    def apply_config(self, decode: DecodeConfig, audio_format: Optional[str] = None) -> None:
+    def apply_config(
+        self,
+        decode: DecodeConfig,
+        audio_format: Optional[str] = None,
+        enable_diarization: Optional[bool] = None,
+        enable_cleanup: Optional[bool] = None,
+    ) -> None:
         self.decode = decode
         if audio_format and self.sample_count == 0 and not self._webm:
             self.audio_format = "webm" if audio_format == "webm" else "pcm"
+        if enable_diarization is not None:
+            enabled = bool(enable_diarization)
+            if enabled and not self.enable_diarization:
+                self.speaker_tracker.reset()
+            self.enable_diarization = enabled
+        if enable_cleanup is not None:
+            self.enable_cleanup = bool(enable_cleanup)
+
+    def cancel_cleanup(self) -> None:
+        for task in list(self._cleanup_tasks):
+            task.cancel()
+        self._cleanup_tasks.clear()
 
     def append_audio(self, data: bytes) -> None:
         if not data:
@@ -205,6 +235,8 @@ class LiveSession:
         if self._partial_open:
             await websocket.send_json({"type": "partial_clear"})
             self._partial_open = False
+        if self._cleanup_tasks:
+            await asyncio.wait(list(self._cleanup_tasks), timeout=4.5)
 
     async def _transcribe_once(self, websocket, force: bool) -> None:
         await self._decode_webm_if_needed(websocket)
@@ -244,7 +276,7 @@ class LiveSession:
 
         base = (self.timeline_offset + start) / SAMPLE_RATE
         commit_time = (self.timeline_offset + commit_sample) / SAMPLE_RATE
-        await self._publish(websocket, segments, base, commit_time, force)
+        await self._publish(websocket, segments, audio, base, commit_time, force)
         self._trim_pcm()
 
     async def _decode_webm_if_needed(self, websocket) -> None:
@@ -262,7 +294,18 @@ class LiveSession:
         self._decoded_marker = len(snapshot)
         self.timeline_offset = 0
 
-    async def _publish(self, websocket, segments: list[dict], base: float, commit_time: float, force: bool) -> None:
+    def _identify_speakers(self, slices: list[np.ndarray]) -> list[str]:
+        return [self.speaker_tracker.identify(audio_slice, SAMPLE_RATE) for audio_slice in slices]
+
+    async def _publish(
+        self,
+        websocket,
+        segments: list[dict],
+        audio: np.ndarray,
+        base: float,
+        commit_time: float,
+        force: bool,
+    ) -> None:
         finals: list[dict] = []
         partial: Optional[dict] = None
         for segment in segments:
@@ -281,15 +324,54 @@ class LiveSession:
             else:
                 partial = item
 
+        if finals:
+            if self.enable_diarization:
+                slices: list[np.ndarray] = []
+                for item in finals:
+                    rel_start = max(0.0, item["start"] - base)
+                    rel_end = max(rel_start, item["end"] - base)
+                    s0 = max(0, int(round(rel_start * SAMPLE_RATE)))
+                    s1 = min(int(audio.shape[0]), int(round(rel_end * SAMPLE_RATE)))
+                    slices.append(np.ascontiguousarray(audio[s0:s1]))
+                loop = asyncio.get_running_loop()
+                speakers = await loop.run_in_executor(None, self._identify_speakers, slices)
+                for item, speaker in zip(finals, speakers):
+                    item["speaker"] = speaker
+            else:
+                for item in finals:
+                    item["speaker"] = "SPEAKER_00"
+
         for item in finals:
             self._seq += 1
-            await websocket.send_json({"type": "final", "segment": self._payload(item, f"live-{self._seq}")})
+            segment_id = f"live-seg-{self._seq}"
+            payload = self._payload(item, segment_id)
+            await websocket.send_json(
+                {
+                    "type": "segment_final",
+                    "segment_id": segment_id,
+                    "speaker": payload["speaker"],
+                    "language": payload["language"],
+                    "start": payload["start"],
+                    "end": payload["end"],
+                    "text": payload["text"],
+                    "polished": False,
+                    "segment": payload,
+                }
+            )
+            if self.enable_cleanup:
+                task = asyncio.create_task(
+                    self._polish_and_emit(websocket, segment_id, item["text"], item["language"])
+                )
+                self._cleanup_tasks.add(task)
+                task.add_done_callback(self._cleanup_tasks.discard)
+
             self.emitted_until = max(self.emitted_until, item["end"])
             local_end = int(round(item["end"] * SAMPLE_RATE)) - self.timeline_offset
             local_end = min(self.sample_count, max(0, local_end))
             self.processed_until = max(self.processed_until, local_end)
 
         if partial and not force:
+            partial["speaker"] = self.speaker_tracker.last_speaker if self.enable_diarization else "SPEAKER_00"
             await websocket.send_json({"type": "partial", "segment": self._payload(partial, "live-partial")})
             self._partial_open = True
         elif self._partial_open:
@@ -302,10 +384,32 @@ class LiveSession:
             self.processed_until = max(self.processed_until, commit_local)
             self.emitted_until = max(self.emitted_until, commit_time)
 
+    async def _polish_and_emit(
+        self,
+        websocket,
+        segment_id: str,
+        raw_text: str,
+        language: str,
+    ) -> None:
+        cleaned = await polish_live_utterance(raw_text, language)
+        if not cleaned or cleaned == raw_text:
+            return
+        try:
+            await websocket.send_json(
+                {
+                    "type": "segment_polished",
+                    "segment_id": segment_id,
+                    "text": cleaned,
+                    "polished": True,
+                }
+            )
+        except Exception:
+            return
+
     def _payload(self, item: dict, segment_id: str) -> dict:
         return {
             "id": segment_id,
-            "speaker": "SPEAKER_00",
+            "speaker": item.get("speaker") or "SPEAKER_00",
             "language": item["language"],
             "start": item["start"],
             "end": item["end"],

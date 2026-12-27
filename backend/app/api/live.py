@@ -8,6 +8,14 @@ from app.services.live_transcriber import LiveSession
 router = APIRouter(tags=["live"])
 
 
+def _parse_bool(value, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in {"0", "false", "no", "off"}
+
+
 def _decode_from_query(websocket: WebSocket):
     params = websocket.query_params
     return resolve_decode_config(
@@ -35,7 +43,14 @@ async def websocket_transcribe(websocket: WebSocket):
         return
 
     audio_format = (websocket.query_params.get("format") or "pcm").lower()
-    session = LiveSession(decode, audio_format=audio_format)
+    enable_diarization = _parse_bool(websocket.query_params.get("enable_diarization"), default=True)
+    enable_cleanup = _parse_bool(websocket.query_params.get("enable_cleanup"), default=True)
+    session = LiveSession(
+        decode,
+        audio_format=audio_format,
+        enable_diarization=enable_diarization,
+        enable_cleanup=enable_cleanup,
+    )
     await websocket.send_json(
         {
             "type": "ready",
@@ -44,6 +59,8 @@ async def websocket_transcribe(websocket: WebSocket):
             "mode": decode.mode,
             "language": decode.language,
             "languages": list(decode.languages),
+            "enable_diarization": session.enable_diarization,
+            "enable_cleanup": session.enable_cleanup,
         }
     )
 
@@ -67,6 +84,8 @@ async def websocket_transcribe(websocket: WebSocket):
         return
     except RuntimeError:
         return
+    finally:
+        session.cancel_cleanup()
 
 
 async def _handle_text(websocket: WebSocket, session: LiveSession, text: str) -> bool:
@@ -92,7 +111,22 @@ async def _handle_text(websocket: WebSocket, session: LiveSession, text: str) ->
             await websocket.send_json({"type": "error", "message": str(exc)})
             return False
         audio_format = payload.get("format")
-        session.apply_config(decode, str(audio_format) if audio_format else None)
+        enable_diarization = (
+            _parse_bool(payload.get("enable_diarization"), default=session.enable_diarization)
+            if "enable_diarization" in payload
+            else None
+        )
+        enable_cleanup = (
+            _parse_bool(payload.get("enable_cleanup"), default=session.enable_cleanup)
+            if "enable_cleanup" in payload
+            else None
+        )
+        session.apply_config(
+            decode,
+            str(audio_format) if audio_format else None,
+            enable_diarization=enable_diarization,
+            enable_cleanup=enable_cleanup,
+        )
         await websocket.send_json(
             {
                 "type": "status",
@@ -100,6 +134,8 @@ async def _handle_text(websocket: WebSocket, session: LiveSession, text: str) ->
                 "mode": decode.mode,
                 "language": decode.language,
                 "languages": list(decode.languages),
+                "enable_diarization": session.enable_diarization,
+                "enable_cleanup": session.enable_cleanup,
             }
         )
         return False

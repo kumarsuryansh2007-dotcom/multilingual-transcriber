@@ -4,7 +4,7 @@ import { FileAudio, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { formatMegabytes } from "@/lib/format";
 
-const ACCEPTED_EXTENSIONS = [".mp3", ".wav", ".m4a", ".ogg", ".flac"];
+const ACCEPTED_EXTENSIONS = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".mp4"];
 const MAX_BYTES = 1024 * 1024 * 1024;
 
 interface AudioUploaderProps {
@@ -28,8 +28,8 @@ export function AudioUploader({
   const validateAndSelect = (file: File) => {
     const lowerName = file.name.toLowerCase();
     const hasAllowedExtension = ACCEPTED_EXTENSIONS.some((extension) => lowerName.endsWith(extension));
-    if (file.type.startsWith("video/") || !hasAllowedExtension) {
-      onValidationError("Use an audio file: MP3, WAV, M4A, OGG, or FLAC.");
+    if ((file.type.startsWith("video/") && file.type !== "video/mp4" && !lowerName.endsWith(".mp4")) || !hasAllowedExtension) {
+      onValidationError("Use an audio or MP4 file: MP3, WAV, M4A, OGG, FLAC, or MP4.");
       return;
     }
     if (file.size <= 0) {
@@ -75,11 +75,11 @@ export function AudioUploader({
         } ${isDragging ? "border-ink/40 bg-raised" : "border-line bg-surface hover:border-ink/30"}`}
       >
         <p className="text-[14px] text-ink">Drop audio here</p>
-        <p className="mt-1 text-[12px] text-faint">or click to browse · MP3, WAV, M4A, OGG, FLAC · 1 GB</p>
+        <p className="mt-1 text-[12px] text-faint">or click to browse · MP3, WAV, M4A, OGG, FLAC, MP4 · 1 GB</p>
         <input
           ref={fileInputRef}
           type="file"
-          accept=".mp3,.wav,.m4a,.ogg,.flac,audio/*"
+          accept=".mp3,.wav,.m4a,.ogg,.flac,.mp4,audio/*,video/mp4"
           disabled={disabled}
           onChange={(event) => {
             const file = event.target.files?.[0];

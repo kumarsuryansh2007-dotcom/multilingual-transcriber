@@ -23,11 +23,13 @@ export default function Workspace() {
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [summaryLanguage, setSummaryLanguage] = useState<SummaryLanguage>("en");
   const [summaryStyle, setSummaryStyle] = useState<SummaryStyle>("executive");
+  const [enableDiarization, setEnableDiarization] = useState(true);
+  const [enableCleanup, setEnableCleanup] = useState(true);
   const [uploadSummary, setUploadSummary] = useState<SummaryResult | null>(null);
   const [liveSummary, setLiveSummary] = useState<SummaryResult | null>(null);
 
   const upload = useTranscriptionJob();
-  const live = useLiveTranscription(selection);
+  const live = useLiveTranscription(selection, { enableDiarization, enableCleanup });
   const languageIssue = selectionError(selection);
   const controlsLocked = upload.isProcessing || live.phase !== "idle";
 
@@ -195,6 +197,22 @@ export default function Workspace() {
             <div className="mt-8 rounded-xl border border-line bg-surface p-4 shadow-sm shadow-black/5">
               <LanguageSelector value={selection} disabled={controlsLocked} onChange={setSelection} />
               {languageIssue && <p className="mt-2 text-[12px] text-warn">{languageIssue}</p>}
+              <div className="mt-4 space-y-3 border-t border-line pt-3">
+                <ToggleRow
+                  label="Live speaker separation"
+                  hint="Tag SPEAKER_00, SPEAKER_01, etc. in real time"
+                  checked={enableDiarization}
+                  disabled={controlsLocked}
+                  onChange={setEnableDiarization}
+                />
+                <ToggleRow
+                  label="Live Auto-Cleanup (Wispr Mode)"
+                  hint="Remove fillers and self-corrections via local Ollama"
+                  checked={enableCleanup}
+                  disabled={controlsLocked}
+                  onChange={setEnableCleanup}
+                />
+              </div>
             </div>
             <div className="mt-4 flex justify-center">
               <LiveActions
@@ -306,6 +324,45 @@ function HomeScreen({
         </ul>
       </div>
     </main>
+  );
+}
+
+function ToggleRow({
+  label,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="min-w-0">
+        <p className="text-[13px] text-ink">{label}</p>
+        <p className="text-[11px] leading-4 text-faint">{hint}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-line transition disabled:cursor-not-allowed disabled:opacity-40 ${
+          checked ? "bg-accent" : "bg-raised"
+        }`}
+      >
+        <span
+          className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+            checked ? "translate-x-4 bg-accent-ink" : "translate-x-0.5 bg-muted"
+          }`}
+        />
+      </button>
+    </div>
   );
 }
 

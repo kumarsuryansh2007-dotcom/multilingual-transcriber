@@ -1,5 +1,6 @@
 "use client";
 
+import { Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { downloadTextFile, transcriptToMarkdown, transcriptToText } from "@/lib/export-transcript";
 import { formatTimestamp } from "@/lib/format";
@@ -89,7 +90,15 @@ export default function TranscriptViewer({ segments, partial = null, autoScroll 
               if (kind === "txt") downloadTextFile("transcript.txt", transcriptToText(exportSegments), "text/plain");
               if (kind === "md") downloadTextFile("transcript.md", transcriptToMarkdown(exportSegments), "text/markdown");
               if (kind === "json") {
-                downloadTextFile("transcript.json", JSON.stringify(exportSegments, null, 2), "application/json");
+                const clean = exportSegments.map(({ id, speaker, language, start, end, text }) => ({
+                  id,
+                  speaker,
+                  language,
+                  start,
+                  end,
+                  text,
+                }));
+                downloadTextFile("transcript.json", JSON.stringify(clean, null, 2), "application/json");
               }
             }}
             className="h-8 rounded-md px-2 text-[12px] uppercase text-muted hover:bg-raised hover:text-ink disabled:opacity-40"
@@ -136,25 +145,54 @@ export default function TranscriptViewer({ segments, partial = null, autoScroll 
             const speakerIndex = Math.max(0, speakers.indexOf(segment.speaker));
             const color = SPEAKER_COLORS[speakerIndex % SPEAKER_COLORS.length];
             const isPartial = segment.id === "live-partial";
+            const isCleaning = Boolean(segment.cleanupPending) && !segment.polished && !isPartial;
+            const isPolished = Boolean(segment.polished) && !isPartial;
             return (
               <article
                 key={segment.id}
-                className={`grid grid-cols-[88px_minmax(0,1fr)] gap-3 border-b border-line px-4 py-3 ${
+                className={`grid grid-cols-[104px_minmax(0,1fr)] gap-3 border-b border-line px-4 py-3 transition-colors ${
                   isPartial ? "bg-raised" : ""
                 }`}
               >
                 <div className="pt-0.5">
-                  <p className="truncate text-[12px] font-medium" style={{ color }}>
-                    {segment.speaker.replace("SPEAKER_", "S")}
-                  </p>
-                  <p className="mt-1 font-mono text-[11px] text-faint">{formatTimestamp(segment.start)}</p>
+                  <span
+                    className="inline-flex max-w-full items-center truncate rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium"
+                    style={{
+                      color,
+                      borderColor: `${color}33`,
+                      backgroundColor: `${color}12`,
+                    }}
+                  >
+                    {segment.speaker}
+                  </span>
+                  <p className="mt-1.5 font-mono text-[11px] text-faint">{formatTimestamp(segment.start)}</p>
                 </div>
                 <div>
-                  <p className="text-[14px] leading-6 text-ink">{segment.text}</p>
-                  <p className="mt-1 text-[11px] text-faint">
-                    {segment.language}
-                    {isPartial ? " · listening" : ""}
+                  <p
+                    className={`text-[14px] leading-6 transition-colors ${
+                      isCleaning ? "italic text-muted" : "text-ink"
+                    }`}
+                  >
+                    {segment.text}
                   </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-faint">
+                    <span>
+                      {segment.language}
+                      {isPartial ? " · listening" : ""}
+                    </span>
+                    {isCleaning && (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-muted">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+                        Cleaning
+                      </span>
+                    )}
+                    {isPolished && (
+                      <span className="inline-flex items-center gap-1 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        Polished
+                      </span>
+                    )}
+                  </div>
                 </div>
               </article>
             );
