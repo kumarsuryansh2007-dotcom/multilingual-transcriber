@@ -1,8 +1,30 @@
 import type { SummaryResult, TranscriptSegment } from "@/types/transcript";
 import { formatTimestamp } from "@/lib/format";
 
+export function mergeAdjacentSpeakerSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
+  const merged: TranscriptSegment[] = [];
+  for (const segment of segments) {
+    const text = segment.text.trim();
+    if (!text) continue;
+    const prev = merged[merged.length - 1];
+    if (prev && prev.speaker === segment.speaker) {
+      const langs = new Set(
+        [...prev.language.split(" · "), segment.language].map((item) => item.trim()).filter(Boolean)
+      );
+      prev.end = Math.max(prev.end, segment.end);
+      prev.text = `${prev.text} ${text}`;
+      prev.language = Array.from(langs).join(" · ") || prev.language;
+      prev.cleanupPending = Boolean(prev.cleanupPending || segment.cleanupPending);
+      prev.polished = Boolean(prev.polished && segment.polished);
+    } else {
+      merged.push({ ...segment, text });
+    }
+  }
+  return merged;
+}
+
 export function transcriptToText(segments: TranscriptSegment[]): string {
-  return segments
+  return mergeAdjacentSpeakerSegments(segments)
     .map(
       (segment) =>
         `[${formatTimestamp(segment.start)} – ${formatTimestamp(segment.end)}] ${segment.speaker} (${segment.language})\n${segment.text}`
@@ -11,7 +33,7 @@ export function transcriptToText(segments: TranscriptSegment[]): string {
 }
 
 export function transcriptToMarkdown(segments: TranscriptSegment[]): string {
-  const body = segments
+  const body = mergeAdjacentSpeakerSegments(segments)
     .map(
       (segment) =>
         `**${segment.speaker}** (${segment.language}) · ${formatTimestamp(segment.start)} – ${formatTimestamp(segment.end)}\n\n${segment.text}`

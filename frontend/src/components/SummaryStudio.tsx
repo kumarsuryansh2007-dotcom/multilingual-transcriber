@@ -1,9 +1,11 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
-import { useState } from "react";
+import { FileDown, Loader2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { SpeakerNamesModal } from "@/components/SpeakerNamesModal";
 import SummaryCard from "@/components/SummaryCard";
 import { requestSummary } from "@/lib/api";
+import { downloadReportPdf } from "@/lib/export-pdf";
 import { downloadTextFile, summaryToMarkdown, summaryToText } from "@/lib/export-transcript";
 import type { SummaryLanguage, SummaryResult, SummaryStyle, TranscriptSegment } from "@/types/transcript";
 import { SINGLE_LANGUAGES, SUMMARY_STYLES } from "@/types/transcript";
@@ -33,9 +35,18 @@ export function SummaryStudio({
   onSummary,
 }: SummaryStudioProps) {
   const [isSummarizing, setIsSummarizing] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [speakerNames, setSpeakerNames] = useState<Record<string, string>>({});
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const canSummarize = segments.length > 0 && !isSummarizing;
+
+  const speakers = useMemo(
+    () => Array.from(new Set(segments.map((segment) => segment.speaker).filter(Boolean))),
+    [segments]
+  );
+  const canSummarize = segments.length > 0 && !isSummarizing && !isExportingPdf;
 
   const generate = async () => {
     setError(null);
@@ -52,6 +63,34 @@ export function SummaryStudio({
       setError(err instanceof Error ? err.message : "Summarization failed.");
     } finally {
       setIsSummarizing(false);
+    }
+  };
+
+  const handleGeneratePdf = async (names: Record<string, string>) => {
+    setSpeakerNames(names);
+    setPdfError(null);
+    setIsExportingPdf(true);
+    try {
+      let activeSummary = summary;
+      if (!activeSummary) {
+        activeSummary = await requestSummary({
+          jobId,
+          segments: jobId ? undefined : segments,
+          summaryLanguage,
+          summaryStyle,
+        });
+        onSummary(activeSummary);
+      }
+      downloadReportPdf({
+        summary: activeSummary,
+        segments,
+        speakerNames: names,
+      });
+      setPdfModalOpen(false);
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : "Could not generate PDF.");
+    } finally {
+      setIsExportingPdf(false);
     }
   };
 
@@ -123,15 +162,30 @@ export function SummaryStudio({
             </select>
           </label>
         </div>
-        <button
-          type="button"
-          onClick={() => void generate()}
-          disabled={!canSummarize}
-          className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-md bg-accent text-[13px] font-medium text-accent-ink transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {isSummarizing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          {isSummarizing ? "Writing" : summary ? "Rewrite summary" : "Summarize"}
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => void generate()}
+            disabled={!canSummarize}
+            className="inline-flex h-8 flex-1 items-center justify-center gap-2 rounded-md bg-accent text-[13px] font-medium text-accent-ink transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {isSummarizing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {isSummarizing ? "Writing" : summary ? "Rewrite summary" : "Summarize"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPdfError(null);
+              setPdfModalOpen(true);
+            }}
+            disabled={!canSummarize}
+            title="Download a PDF with the summary followed by the full transcript"
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-line px-2.5 text-[12px] font-medium text-ink transition hover:bg-raised disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            Export PDF
+          </button>
+        </div>
         {error && <p className="text-[12px] leading-5 text-danger">{error}</p>}
       </div>
 
@@ -144,6 +198,17 @@ export function SummaryStudio({
           </p>
         )}
       </div>
+
+      <SpeakerNamesModal
+        open={pdfModalOpen}
+        speakers={speakers}
+        initialNames={speakerNames}
+        needsSummary={summary === null}
+        isGenerating={isExportingPdf}
+        error={pdfError}
+        onClose={() => setPdfModalOpen(false)}
+        onConfirm={(names) => void handleGeneratePdf(names)}
+      />
     </aside>
   );
 }

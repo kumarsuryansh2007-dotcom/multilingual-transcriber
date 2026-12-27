@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     OLLAMA_MODEL: str = "gemma3:4b"
     LIVE_OLLAMA_MODEL: str = ""
 
-    LIVE_SPEAKER_THRESHOLD: float = 0.65
+    LIVE_SPEAKER_THRESHOLD: float = 0.42
     PREWARM_MODELS: bool = True
 
     UPLOAD_DIR: Path = BASE_DIR / "storage" / "uploads"

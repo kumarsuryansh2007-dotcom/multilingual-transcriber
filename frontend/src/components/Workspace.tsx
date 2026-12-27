@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowLeft, Mic, Pause, Play, Square, Upload } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AudioPlayer } from "@/components/AudioPlayer";
 import { AudioUploader } from "@/components/AudioUploader";
 import { LanguageSelector } from "@/components/LanguageSelector";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -27,6 +28,20 @@ export default function Workspace() {
   const [enableCleanup, setEnableCleanup] = useState(true);
   const [uploadSummary, setUploadSummary] = useState<SummaryResult | null>(null);
   const [liveSummary, setLiveSummary] = useState<SummaryResult | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (!audioFile) {
+      setAudioUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(audioFile);
+    setAudioUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [audioFile]);
 
   const upload = useTranscriptionJob();
   const live = useLiveTranscription(selection, { enableDiarization, enableCleanup });
@@ -36,8 +51,16 @@ export default function Workspace() {
   const uploadRunning =
     upload.job !== null && upload.job.status !== "completed" && upload.job.status !== "failed";
   const showUploadResults = upload.job?.status === "completed" && upload.job.segments.length > 0;
-  const showLiveResults = live.segments.length > 0 || live.partial !== null;
+  const liveActive = live.phase !== "idle";
+  const liveStoppedWithResults = !liveActive && live.segments.length > 0;
   const finishedUpload = upload.job?.status === "completed" || upload.job?.status === "failed";
+
+  const seekAudio = (seconds: number) => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.currentTime = Math.max(0, seconds);
+    void el.play().catch(() => undefined);
+  };
 
   const transcribe = () => {
     if (!audioFile || languageIssue || upload.isProcessing) return;
@@ -84,7 +107,7 @@ export default function Workspace() {
           >
             New audio
           </button>
-        ) : screen === "live" && showLiveResults ? (
+        ) : screen === "live" && liveStoppedWithResults ? (
           <LiveActions
             phase={live.phase}
             disabled={upload.isProcessing || Boolean(languageIssue)}
@@ -109,22 +132,50 @@ export default function Workspace() {
       )}
 
       {screen === "upload" && uploadRunning && upload.job ? (
-        <div className="flex flex-1 items-center justify-center px-6 py-16">
-          <PipelineStatus status={upload.job.status} progress={upload.job.progress} fileName={audioFile?.name} />
+        <div className="mx-auto flex h-[calc(100vh-4.5rem)] w-full max-w-[1100px] flex-col px-6 pb-6">
+          {audioUrl && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 shadow-sm shadow-black/5">
+              {audioFile && (
+                <span className="max-w-[220px] truncate text-[12px] font-medium text-muted">
+                  {audioFile.name}
+                </span>
+              )}
+              <div className="min-w-[240px] flex-1">
+                <AudioPlayer audioUrl={audioUrl} audioRef={audioRef} onPlayStateChange={() => undefined} />
+              </div>
+            </div>
+          )}
+          <div className="flex flex-1 items-center justify-center py-12">
+            <PipelineStatus status={upload.job.status} progress={upload.job.progress} fileName={audioFile?.name} />
+          </div>
         </div>
       ) : screen === "upload" && showUploadResults && upload.job ? (
-        <div className="mx-auto grid h-[calc(100vh-4.5rem)] w-full max-w-[1100px] px-6 pb-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
-          <TranscriptViewer segments={upload.job.segments} />
-          <SummaryStudio
-            segments={upload.job.segments}
-            jobId={upload.job.job_id}
-            summary={uploadSummary}
-            summaryLanguage={summaryLanguage}
-            summaryStyle={summaryStyle}
-            onSummaryLanguage={setSummaryLanguage}
-            onSummaryStyle={setSummaryStyle}
-            onSummary={setUploadSummary}
-          />
+        <div className="mx-auto flex h-[calc(100vh-4.5rem)] w-full max-w-[1100px] flex-col gap-4 px-6 pb-6">
+          {audioUrl && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 shadow-sm shadow-black/5">
+              {audioFile && (
+                <span className="max-w-[220px] truncate text-[12px] font-medium text-muted">
+                  {audioFile.name}
+                </span>
+              )}
+              <div className="min-w-[240px] flex-1">
+                <AudioPlayer audioUrl={audioUrl} audioRef={audioRef} onPlayStateChange={() => undefined} />
+              </div>
+            </div>
+          )}
+          <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+            <TranscriptViewer segments={upload.job.segments} onSeek={audioUrl ? seekAudio : undefined} />
+            <SummaryStudio
+              segments={upload.job.segments}
+              jobId={upload.job.job_id}
+              summary={uploadSummary}
+              summaryLanguage={summaryLanguage}
+              summaryStyle={summaryStyle}
+              onSummaryLanguage={setSummaryLanguage}
+              onSummaryStyle={setSummaryStyle}
+              onSummary={setUploadSummary}
+            />
+          </div>
         </div>
       ) : screen === "upload" ? (
         <div className="flex flex-1 justify-center px-6 py-10">
@@ -159,16 +210,45 @@ export default function Workspace() {
             </button>
           </div>
         </div>
-      ) : showLiveResults ? (
-        <div className="mx-auto flex h-[calc(100vh-4.5rem)] w-full max-w-[1100px] flex-col px-6 pb-6">
-          <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+      ) : liveActive ? (
+        <div className="mx-auto flex h-[calc(100vh-4.5rem)] w-full max-w-[920px] flex-col gap-5 px-6 pb-6">
+          <div className="mx-auto flex w-full max-w-[460px] flex-col items-center rounded-xl border border-line bg-surface px-6 py-5 text-center shadow-sm shadow-black/5">
+            <p className="font-mono text-[32px] font-medium tracking-tight text-ink">
+              {formatElapsed(live.elapsedMs)}
+            </p>
+            <p className="mt-1 text-[13px] text-muted">{live.statusText}</p>
+            <div className="mt-4 w-full max-w-[260px]">
+              <Waveform levels={live.levels} active={live.phase === "recording"} />
+            </div>
+            <div className="mt-4 flex justify-center">
+              <LiveActions
+                phase={live.phase}
+                disabled={upload.isProcessing || Boolean(languageIssue)}
+                onStart={() => {
+                  setLiveSummary(null);
+                  void live.start();
+                }}
+                onPause={live.pause}
+                onResume={live.resume}
+                onStop={live.stop}
+              />
+            </div>
+          </div>
+          <div className="min-h-0 flex-1">
             <TranscriptViewer
               segments={live.segments}
               partial={live.partial}
-              autoScroll={live.phase === "recording" || live.phase === "stopping"}
+              autoScroll
+              emptyMessage="Listening… start speaking and your transcript will scroll here."
             />
+          </div>
+        </div>
+      ) : liveStoppedWithResults ? (
+        <div className="mx-auto flex h-[calc(100vh-4.5rem)] w-full max-w-[1100px] flex-col px-6 pb-6">
+          <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+            <TranscriptViewer segments={live.segments} partial={live.partial} />
             <SummaryStudio
-              segments={live.partial ? [...live.segments, live.partial] : live.segments}
+              segments={live.segments}
               summary={liveSummary}
               summaryLanguage={summaryLanguage}
               summaryStyle={summaryStyle}
@@ -176,12 +256,6 @@ export default function Workspace() {
               onSummaryStyle={setSummaryStyle}
               onSummary={setLiveSummary}
             />
-          </div>
-          <div className="mt-4 flex items-center gap-4">
-            <span className="font-mono text-[13px] text-ink">{formatElapsed(live.elapsedMs)}</span>
-            <div className="min-w-0 flex-1">
-              <Waveform levels={live.levels} active={live.phase === "recording"} />
-            </div>
           </div>
         </div>
       ) : (
