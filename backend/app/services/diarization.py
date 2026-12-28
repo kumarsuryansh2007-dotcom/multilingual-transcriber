@@ -10,14 +10,13 @@ from typing import Callable, Optional
 import numpy as np
 
 SAMPLE_RATE = 16000
-MERGE_GAP_SECONDS = 0.4
-MIN_TURN_SECONDS = 0.45
-MIN_ISLAND_TURN_SECONDS = 0.75
-MIN_SPEAKER_SHARE_SECONDS = 0.6
+MERGE_GAP_SECONDS = 0.3
+MIN_TURN_SECONDS = 0.2
+MIN_SPEAKER_SHARE_SECONDS = 0.4
 
 
 def tune_diarization_pipeline(pipeline) -> None:
-    """Keep pyannote's clustering calibrated while trimming short silence gaps."""
+    """Bias clustering toward more speakers, once, on the loaded pyannote pipeline."""
     inner = _inner_pipeline(pipeline)
     if inner is None or not hasattr(inner, "parameters") or not hasattr(inner, "instantiate"):
         return
@@ -35,9 +34,13 @@ def tune_diarization_pipeline(pipeline) -> None:
     changed = False
     threshold = clustering.get("threshold")
     if isinstance(threshold, (int, float)):
-        # Keep pyannote's calibrated threshold close to default so bilingual speakers
-        # don't split across languages when their prosody shifts.
-        clustering["threshold"] = round(float(threshold) * 0.96, 4)
+        # Higher distance threshold merges more voices. Scale it down so
+        # people who sound similar, or who talk less, stay separate.
+        clustering["threshold"] = round(float(threshold) * 0.78, 4)
+        changed = True
+    min_cluster = clustering.get("min_cluster_size")
+    if isinstance(min_cluster, int) and min_cluster > 4:
+        clustering["min_cluster_size"] = max(4, min_cluster // 2)
         changed = True
     if clustering:
         params["clustering"] = clustering
@@ -174,48 +177,20 @@ def exclusive_turns(rows: list[dict]) -> list[dict]:
 
 
 def normalize_turns(rows: list[dict]) -> list[dict]:
-    """Drop blips, smooth brief flanked islands, and join same-speaker short pauses."""
+    """Drop blips and join the same speaker across a short pause."""
     ordered = sorted(rows, key=lambda row: (float(row["start"]), float(row["end"])))
     merged: list[dict] = []
     for row in ordered:
         start = float(row["start"])
         end = float(row["end"])
-        if end - start < 0.12:
+        if end - start < 0.08:
             continue
         speaker = str(row["speaker"])
         if merged and merged[-1]["speaker"] == speaker and start - merged[-1]["end"] <= MERGE_GAP_SECONDS:
             merged[-1]["end"] = max(merged[-1]["end"], end)
             continue
         merged.append({"start": start, "end": end, "speaker": speaker})
-
-    turns = [turn for turn in merged if turn["end"] - turn["start"] >= MIN_TURN_SECONDS]
-    if len(turns) < 3:
-        return turns
-
-    # Absorb brief isolated flips (< 0.75s) flanked by the same speaker on both sides.
-    smoothed: list[dict] = []
-    for idx, turn in enumerate(turns):
-        dur = turn["end"] - turn["start"]
-        if (
-            0 < idx < len(turns) - 1
-            and dur < MIN_ISLAND_TURN_SECONDS
-            and smoothed
-            and smoothed[-1]["speaker"] == turns[idx + 1]["speaker"]
-            and smoothed[-1]["speaker"] != turn["speaker"]
-            and (turn["start"] - smoothed[-1]["end"]) <= 0.5
-            and (turns[idx + 1]["start"] - turn["end"]) <= 0.5
-        ):
-            smoothed[-1]["end"] = max(smoothed[-1]["end"], turn["end"])
-            continue
-        if (
-            smoothed
-            and smoothed[-1]["speaker"] == turn["speaker"]
-            and (turn["start"] - smoothed[-1]["end"]) <= MERGE_GAP_SECONDS
-        ):
-            smoothed[-1]["end"] = max(smoothed[-1]["end"], turn["end"])
-        else:
-            smoothed.append(dict(turn))
-    return smoothed
+    return [turn for turn in merged if turn["end"] - turn["start"] >= MIN_TURN_SECONDS]
 
 
 def relabel_speakers(turns: list[dict]) -> list[dict]:
