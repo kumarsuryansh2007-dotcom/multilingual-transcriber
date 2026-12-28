@@ -185,6 +185,10 @@ def prewarm_models() -> None:
             print("[INFO] Pyannote diarization model pre-warmed.")
         except Exception as exc:
             print(f"[WARN] Pyannote diarization pre-warm failed: {exc}")
+        try:
+            get_speaker_embedding_model()
+        except Exception as exc:
+            print(f"[WARN] Speaker embedding pre-warm failed: {exc}")
     else:
         print("[INFO] HF_TOKEN not configured; skipping pyannote pre-warm.")
 

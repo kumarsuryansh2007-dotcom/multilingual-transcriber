@@ -79,10 +79,11 @@ async def websocket_transcribe(websocket: WebSocket):
                 continue
             if data:
                 session.append_audio(data)
-                await session.maybe_transcribe(websocket)
+                session.schedule_transcribe(websocket)
     except WebSocketDisconnect:
         return
-    except RuntimeError:
+    except Exception as exc:
+        print(f"[WARN] Live WebSocket terminated: {exc}")
         return
     finally:
         session.cancel_cleanup()
@@ -148,14 +149,17 @@ async def _handle_text(websocket: WebSocket, session: LiveSession, text: str) ->
     if kind == "resume":
         session.paused = False
         await websocket.send_json({"type": "status", "state": "listening"})
-        await session.maybe_transcribe(websocket)
+        session.schedule_transcribe(websocket)
         return False
 
     if kind == "stop":
         session.paused = False
         await session.flush(websocket)
-        await websocket.send_json({"type": "done"})
-        await websocket.close()
+        try:
+            await websocket.send_json({"type": "done"})
+            await websocket.close()
+        except Exception:
+            pass
         return True
 
     await websocket.send_json({"type": "error", "message": f"Unknown control message '{kind}'."})

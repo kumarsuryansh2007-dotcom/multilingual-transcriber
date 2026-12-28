@@ -292,12 +292,13 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
       socket.onerror = () => {
         setError("Could not open the live transcription socket. Check NEXT_PUBLIC_API_URL and the tunnel.");
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         stopHeartbeat();
         releaseAudio();
         socketRef.current = null;
         if (!expectCloseRef.current && phaseRef.current !== "idle") {
-          setError((current) => current || "The live connection closed before the transcript finished.");
+          const codeHint = event.code && event.code !== 1000 && event.code !== 1005 ? ` (code ${event.code})` : "";
+          setError((current) => current || `The live connection closed before the transcript finished${codeHint}.`);
         }
         setPhase("idle");
       };
@@ -313,7 +314,7 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
           if (socket.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({ type: "ping" }));
           }
-        }, 20000);
+        }, 10000);
       };
     } catch (err) {
       releaseAudio();
@@ -375,6 +376,18 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
     }
   };
 
+  const reset = () => {
+    if (phaseRef.current !== "idle") return;
+    clearCleanupTimers();
+    accumulatedRef.current = 0;
+    setElapsedMs(0);
+    setLevels(Array.from({ length: LEVEL_BARS }, () => 0));
+    setSegments([]);
+    setPartial(null);
+    setError(null);
+    setStatusText("Microphone is idle");
+  };
+
   return {
     phase,
     elapsedMs,
@@ -388,5 +401,6 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
     pause,
     resume,
     stop,
+    reset,
   };
 }

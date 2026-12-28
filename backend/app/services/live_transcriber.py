@@ -174,6 +174,7 @@ class LiveSession:
         self._partial_open = False
         self._model_announced = False
         self._busy = False
+        self._transcribe_task: Optional[asyncio.Task] = None
         self._cleanup_tasks: set[asyncio.Task] = set()
 
     def apply_config(
@@ -195,9 +196,33 @@ class LiveSession:
             self.enable_cleanup = bool(enable_cleanup)
 
     def cancel_cleanup(self) -> None:
+        if self._transcribe_task is not None and not self._transcribe_task.done():
+            self._transcribe_task.cancel()
+        self._transcribe_task = None
         for task in list(self._cleanup_tasks):
             task.cancel()
         self._cleanup_tasks.clear()
+
+    async def _send_json(self, websocket, payload: dict) -> bool:
+        try:
+            await websocket.send_json(payload)
+            return True
+        except Exception:
+            return False
+
+    def schedule_transcribe(self, websocket) -> None:
+        """Launch background transcription without blocking the WebSocket receive loop."""
+        if self.paused:
+            return
+        if self._transcribe_task is not None and not self._transcribe_task.done():
+            return
+        if self.audio_format == "pcm" and (self.sample_count - self.processed_until) < MIN_NEW_SAMPLES:
+            return
+        if self.audio_format == "webm" and (
+            len(self._webm) < 1024 or len(self._webm) == self._decoded_marker
+        ):
+            return
+        self._transcribe_task = asyncio.create_task(self.maybe_transcribe(websocket))
 
     def append_audio(self, data: bytes) -> None:
         if not data:
@@ -219,11 +244,34 @@ class LiveSession:
             return
         self._busy = True
         try:
-            await self._transcribe_once(websocket, force=force)
+            while True:
+                if self.paused and not force:
+                    break
+                before = self.processed_until
+                before_webm = self._decoded_marker
+                await self._transcribe_once(websocket, force=force)
+                if force or self.paused:
+                    break
+                if self.audio_format == "pcm":
+                    if (self.sample_count - self.processed_until) < MIN_NEW_SAMPLES:
+                        break
+                    if self.processed_until <= before:
+                        break
+                else:
+                    if len(self._webm) == self._decoded_marker or self._decoded_marker == before_webm:
+                        break
         finally:
             self._busy = False
 
     async def flush(self, websocket) -> None:
+        if self._transcribe_task is not None and not self._transcribe_task.done():
+            try:
+                await self._transcribe_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                await self._send_json(websocket, {"type": "error", "message": f"Live transcription failed: {exc}"})
+
         for _ in range(80):
             remaining = self.sample_count - self.processed_until
             if remaining < int(0.3 * SAMPLE_RATE):
@@ -233,7 +281,7 @@ class LiveSession:
             if self.processed_until <= before:
                 break
         if self._partial_open:
-            await websocket.send_json({"type": "partial_clear"})
+            await self._send_json(websocket, {"type": "partial_clear"})
             self._partial_open = False
         if self._cleanup_tasks:
             await asyncio.wait(list(self._cleanup_tasks), timeout=4.5)
@@ -261,18 +309,18 @@ class LiveSession:
             return
 
         if not self._model_announced:
-            await websocket.send_json({"type": "status", "state": "loading_model"})
+            await self._send_json(websocket, {"type": "status", "state": "loading_model"})
 
         loop = asyncio.get_running_loop()
         try:
             segments = await loop.run_in_executor(None, transcribe_window, audio, self.decode)
         except Exception as exc:
-            await websocket.send_json({"type": "error", "message": f"Live transcription failed: {exc}"})
+            await self._send_json(websocket, {"type": "error", "message": f"Live transcription failed: {exc}"})
             return
 
         if not self._model_announced:
             self._model_announced = True
-            await websocket.send_json({"type": "status", "state": "listening"})
+            await self._send_json(websocket, {"type": "status", "state": "listening"})
 
         base = (self.timeline_offset + start) / SAMPLE_RATE
         commit_time = (self.timeline_offset + commit_sample) / SAMPLE_RATE
@@ -285,10 +333,14 @@ class LiveSession:
         if len(self._webm) < 1024 or len(self._webm) == self._decoded_marker:
             return
         if not self._model_announced:
-            await websocket.send_json({"type": "status", "state": "loading_model"})
+            await self._send_json(websocket, {"type": "status", "state": "loading_model"})
         snapshot = bytes(self._webm)
         loop = asyncio.get_running_loop()
-        decoded = await loop.run_in_executor(None, decode_webm_to_int16, snapshot)
+        try:
+            decoded = await loop.run_in_executor(None, decode_webm_to_int16, snapshot)
+        except Exception as exc:
+            await self._send_json(websocket, {"type": "error", "message": f"Live audio decode failed: {exc}"})
+            return
         self._decoded_pcm = decoded
         self.sample_count = int(decoded.shape[0])
         self._decoded_marker = len(snapshot)
@@ -345,7 +397,8 @@ class LiveSession:
             self._seq += 1
             segment_id = f"live-seg-{self._seq}"
             payload = self._payload(item, segment_id)
-            await websocket.send_json(
+            sent = await self._send_json(
+                websocket,
                 {
                     "type": "segment_final",
                     "segment_id": segment_id,
@@ -356,9 +409,9 @@ class LiveSession:
                     "text": payload["text"],
                     "polished": False,
                     "segment": payload,
-                }
+                },
             )
-            if self.enable_cleanup:
+            if sent and self.enable_cleanup:
                 task = asyncio.create_task(
                     self._polish_and_emit(websocket, segment_id, item["text"], item["language"])
                 )
@@ -372,10 +425,10 @@ class LiveSession:
 
         if partial and not force:
             partial["speaker"] = self.speaker_tracker.last_speaker if self.enable_diarization else "SPEAKER_00"
-            await websocket.send_json({"type": "partial", "segment": self._payload(partial, "live-partial")})
+            await self._send_json(websocket, {"type": "partial", "segment": self._payload(partial, "live-partial")})
             self._partial_open = True
         elif self._partial_open:
-            await websocket.send_json({"type": "partial_clear"})
+            await self._send_json(websocket, {"type": "partial_clear"})
             self._partial_open = False
 
         if not finals and partial is None:

@@ -76,6 +76,12 @@ export default function Workspace() {
     setScreen("upload");
   };
 
+  const startNewLive = () => {
+    if (live.phase !== "idle") return;
+    setLiveSummary(null);
+    live.reset();
+  };
+
   if (screen === "home") {
     return (
       <HomeScreen
@@ -110,11 +116,8 @@ export default function Workspace() {
         ) : screen === "live" && liveStoppedWithResults ? (
           <LiveActions
             phase={live.phase}
-            disabled={upload.isProcessing || Boolean(languageIssue)}
-            onStart={() => {
-              setLiveSummary(null);
-              void live.start();
-            }}
+            disabled={upload.isProcessing}
+            onStart={startNewLive}
             onPause={live.pause}
             onResume={live.resume}
             onStop={live.stop}
