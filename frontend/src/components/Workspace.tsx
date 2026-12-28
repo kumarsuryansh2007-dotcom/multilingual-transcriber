@@ -104,25 +104,25 @@ export default function Workspace() {
           Home
         </button>
         <div className="flex items-center gap-2">
-        {screen === "upload" && finishedUpload ? (
-          <button
-            type="button"
-            onClick={startNewAudio}
-            disabled={upload.isProcessing}
-            className="h-8 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-ink hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            New audio
-          </button>
-        ) : screen === "live" && liveStoppedWithResults ? (
-          <LiveActions
-            phase={live.phase}
-            disabled={upload.isProcessing}
-            onStart={startNewLive}
-            onPause={live.pause}
-            onResume={live.resume}
-            onStop={live.stop}
-          />
-        ) : null}
+          {screen === "upload" && finishedUpload ? (
+            <button
+              type="button"
+              onClick={startNewAudio}
+              disabled={upload.isProcessing}
+              className="h-8 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-ink hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              New audio
+            </button>
+          ) : screen === "live" && liveStoppedWithResults ? (
+            <LiveActions
+              phase={live.phase}
+              disabled={upload.isProcessing}
+              onStart={startNewLive}
+              onPause={live.pause}
+              onResume={live.resume}
+              onStop={live.stop}
+            />
+          ) : null}
           <ThemeToggle />
         </div>
       </header>
@@ -171,6 +171,7 @@ export default function Workspace() {
               segments={upload.job.segments}
               onSeek={audioUrl ? seekAudio : undefined}
               onEditDialogue={upload.editDialogue}
+              onRenameSpeaker={upload.renameSpeaker}
             />
             <SummaryStudio
               segments={upload.job.segments}
@@ -257,6 +258,7 @@ export default function Workspace() {
               segments={live.segments}
               partial={live.partial}
               onEditDialogue={live.editDialogue}
+              onRenameSpeaker={live.renameSpeaker}
             />
             <SummaryStudio
               segments={live.segments}
@@ -437,14 +439,12 @@ function ToggleRow({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-line transition disabled:cursor-not-allowed disabled:opacity-40 ${
-          checked ? "bg-accent" : "bg-raised"
-        }`}
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-line transition disabled:cursor-not-allowed disabled:opacity-40 ${checked ? "bg-accent" : "bg-raised"
+          }`}
       >
         <span
-          className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-            checked ? "translate-x-4 bg-accent-ink" : "translate-x-0.5 bg-muted"
-          }`}
+          className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${checked ? "translate-x-4 bg-accent-ink" : "translate-x-0.5 bg-muted"
+            }`}
         />
       </button>
     </div>

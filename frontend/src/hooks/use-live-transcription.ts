@@ -211,11 +211,11 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
         current.map((item) =>
           item.id === segmentId
             ? {
-                ...item,
-                text: parsed.text ?? item.text,
-                polished: true,
-                cleanupPending: false,
-              }
+              ...item,
+              text: parsed.text ?? item.text,
+              polished: true,
+              cleanupPending: false,
+            }
             : item
         )
       );
@@ -403,6 +403,14 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
     setSegments((current) => applyDialogueEdit(current, partIds, newText));
   };
 
+  const renameSpeaker = (oldSpeaker: string, newSpeaker: string) => {
+    const trimmed = newSpeaker.trim();
+    if (!trimmed || trimmed === oldSpeaker) return;
+    setSegments((current) =>
+      current.map((seg) => (seg.speaker === oldSpeaker ? { ...seg, speaker: trimmed } : seg))
+    );
+  };
+
   return {
     phase,
     elapsedMs,
@@ -418,5 +426,6 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
     stop,
     reset,
     editDialogue,
+    renameSpeaker,
   };
 }

@@ -79,7 +79,21 @@ export function useTranscriptionJob() {
     });
   };
 
+  const renameSpeaker = (oldSpeaker: string, newSpeaker: string) => {
+    const trimmed = newSpeaker.trim();
+    if (!trimmed || trimmed === oldSpeaker) return;
+    setJob((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        segments: current.segments.map((seg) =>
+          seg.speaker === oldSpeaker ? { ...seg, speaker: trimmed } : seg
+        ),
+      };
+    });
+  };
+
   const isProcessing = isSubmitting || (job !== null && ACTIVE_STATUSES.has(job.status));
 
-  return { job, isProcessing, error, setError, start, reset, editDialogue };
+  return { job, isProcessing, error, setError, start, reset, editDialogue, renameSpeaker };
 }

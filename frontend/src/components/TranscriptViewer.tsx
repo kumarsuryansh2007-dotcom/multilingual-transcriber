@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Pencil, Sparkles, X } from "lucide-react";
+import { Check, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { downloadTextFile, transcriptToMarkdown, transcriptToText } from "@/lib/export-transcript";
 import { formatTimestamp } from "@/lib/format";
@@ -13,6 +13,7 @@ interface TranscriptViewerProps {
   emptyMessage?: string;
   onSeek?: (seconds: number) => void;
   onEditDialogue?: (partIds: string[], newText: string) => void;
+  onRenameSpeaker?: (oldSpeaker: string, newSpeaker: string) => void;
 }
 
 const SPEAKER_COLORS = ["#2f5fad", "#9a5b12", "#6d28d9", "#9f1239", "#0f766e"];
@@ -63,12 +64,15 @@ export default function TranscriptViewer({
   emptyMessage = "No transcript segments yet.",
   onSeek,
   onEditDialogue,
+  onRenameSpeaker,
 }: TranscriptViewerProps) {
   const [query, setQuery] = useState("");
   const [activeSpeakers, setActiveSpeakers] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [editingSpeakerGroupId, setEditingSpeakerGroupId] = useState<string | null>(null);
+  const [speakerDraft, setSpeakerDraft] = useState("");
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
 
@@ -213,11 +217,15 @@ export default function TranscriptViewer({
             const isPolished = !isCleaning && finalizedParts.some((part) => Boolean(part.polished));
             const isEdited = finalizedParts.some((part) => Boolean(part.edited));
             const onlyPartial = finalizedParts.length === 0 && group.hasPartial;
-            const isEditing = editingGroupId === group.id;
-            const canEdit = Boolean(onEditDialogue) && finalizedParts.length > 0 && !group.hasPartial;
+            const isEditingText = editingGroupId === group.id;
+            const isEditingSpeaker = editingSpeakerGroupId === group.id;
+            const canEditText = Boolean(onEditDialogue) && finalizedParts.length > 0 && !group.hasPartial;
+            const canRenameSpeaker = Boolean(onRenameSpeaker) && finalizedParts.length > 0 && !group.hasPartial;
             const combinedText = finalizedParts.map((part) => part.text).join(" ");
+            const hasTextChanges = editDraft !== combinedText;
+            const hasSpeakerChanges = speakerDraft !== group.speaker;
 
-            const saveEdit = () => {
+            const saveTextEdit = () => {
               if (!onEditDialogue || !editDraft.trim()) return;
               onEditDialogue(
                 finalizedParts.map((part) => part.id),
@@ -227,24 +235,109 @@ export default function TranscriptViewer({
               setEditDraft("");
             };
 
+            const cancelTextEdit = () => {
+              setEditingGroupId(null);
+              setEditDraft("");
+            };
+
+            const saveSpeakerEdit = () => {
+              const trimmed = speakerDraft.trim();
+              if (!onRenameSpeaker || !trimmed) return;
+              onRenameSpeaker(group.speaker, trimmed);
+              setActiveSpeakers((current) =>
+                current.map((item) => (item === group.speaker ? trimmed : item))
+              );
+              setEditingSpeakerGroupId(null);
+              setSpeakerDraft("");
+            };
+
+            const cancelSpeakerEdit = () => {
+              setEditingSpeakerGroupId(null);
+              setSpeakerDraft("");
+            };
+
             return (
               <article
                 key={group.id}
-                className={`group grid grid-cols-[104px_minmax(0,1fr)] gap-3 border-b border-line px-4 py-3 transition-colors ${
+                className={`grid grid-cols-[112px_minmax(0,1fr)] gap-3 border-b border-line px-4 py-3 transition-colors ${
                   onlyPartial ? "bg-raised" : ""
                 }`}
               >
                 <div className="pt-0.5">
-                  <span
-                    className="inline-flex max-w-full items-center truncate rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium"
-                    style={{
-                      color,
-                      borderColor: `${color}33`,
-                      backgroundColor: `${color}12`,
-                    }}
-                  >
-                    {group.speaker}
-                  </span>
+                  {isEditingSpeaker ? (
+                    <div>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={speakerDraft}
+                        onChange={(event) => setSpeakerDraft(event.target.value)}
+                        onBlur={() => {
+                          if (!hasSpeakerChanges) cancelSpeakerEdit();
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            if (hasSpeakerChanges) saveSpeakerEdit();
+                            else cancelSpeakerEdit();
+                          } else if (event.key === "Escape") {
+                            event.preventDefault();
+                            cancelSpeakerEdit();
+                          }
+                        }}
+                        className="h-6 w-full rounded-md border border-line bg-canvas px-1.5 font-mono text-[11px] font-medium text-ink outline-none focus:border-ink/40"
+                      />
+                      {hasSpeakerChanges && (
+                        <div className="mt-1 flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={!speakerDraft.trim()}
+                            onClick={saveSpeakerEdit}
+                            title="Save speaker name"
+                            className="inline-flex h-5 items-center gap-0.5 rounded bg-accent px-1.5 text-[10px] font-medium text-accent-ink hover:opacity-90 disabled:opacity-40"
+                          >
+                            <Check className="h-2.5 w-2.5" />
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelSpeakerEdit}
+                            title="Cancel"
+                            className="inline-flex h-5 items-center rounded border border-line px-1.5 text-[10px] text-muted hover:bg-raised hover:text-ink"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : canRenameSpeaker ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSpeakerGroupId(group.id);
+                        setSpeakerDraft(group.speaker);
+                      }}
+                      title="Click to edit speaker name"
+                      className="inline-flex max-w-full cursor-text items-center truncate rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium transition hover:opacity-80"
+                      style={{
+                        color,
+                        borderColor: `${color}33`,
+                        backgroundColor: `${color}12`,
+                      }}
+                    >
+                      {group.speaker}
+                    </button>
+                  ) : (
+                    <span
+                      className="inline-flex max-w-full items-center truncate rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium"
+                      style={{
+                        color,
+                        borderColor: `${color}33`,
+                        backgroundColor: `${color}12`,
+                      }}
+                    >
+                      {group.speaker}
+                    </span>
+                  )}
                   {onSeek ? (
                     <button
                       type="button"
@@ -259,51 +352,66 @@ export default function TranscriptViewer({
                   )}
                 </div>
                 <div>
-                  {isEditing ? (
+                  {isEditingText ? (
                     <div className="space-y-2">
                       <textarea
                         autoFocus
                         rows={Math.min(8, Math.max(2, Math.ceil(editDraft.length / 72)))}
                         value={editDraft}
                         onChange={(event) => setEditDraft(event.target.value)}
+                        onBlur={() => {
+                          if (!hasTextChanges) cancelTextEdit();
+                        }}
                         onKeyDown={(event) => {
                           if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                             event.preventDefault();
-                            saveEdit();
+                            if (hasTextChanges) saveTextEdit();
+                            else cancelTextEdit();
                           } else if (event.key === "Escape") {
                             event.preventDefault();
-                            setEditingGroupId(null);
-                            setEditDraft("");
+                            cancelTextEdit();
                           }
                         }}
                         className="w-full resize-y rounded-md border border-line bg-canvas px-2.5 py-1.5 text-[14px] leading-6 text-ink outline-none focus:border-ink/30"
                       />
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={!editDraft.trim()}
-                          onClick={saveEdit}
-                          className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2.5 text-[12px] font-medium text-accent-ink hover:opacity-90 disabled:opacity-40"
-                        >
-                          <Check className="h-3 w-3" />
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingGroupId(null);
-                            setEditDraft("");
-                          }}
-                          className="inline-flex h-7 items-center gap-1 rounded-md border border-line px-2.5 text-[12px] text-muted hover:bg-raised hover:text-ink"
-                        >
-                          <X className="h-3 w-3" />
-                          Cancel
-                        </button>
-                        <span className="ml-auto text-[11px] text-faint">Ctrl+Enter to save</span>
-                      </div>
+                      {hasTextChanges && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!editDraft.trim()}
+                            onClick={saveTextEdit}
+                            className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2.5 text-[12px] font-medium text-accent-ink hover:opacity-90 disabled:opacity-40"
+                          >
+                            <Check className="h-3 w-3" />
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelTextEdit}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-line px-2.5 text-[12px] text-muted hover:bg-raised hover:text-ink"
+                          >
+                            <X className="h-3 w-3" />
+                            Cancel
+                          </button>
+                          <span className="ml-auto text-[11px] text-faint">Ctrl+Enter to save</span>
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <p className="text-[14px] leading-6 text-ink">
+                    <p
+                      onClick={
+                        canEditText
+                          ? () => {
+                              setEditingGroupId(group.id);
+                              setEditDraft(combinedText);
+                            }
+                          : undefined
+                      }
+                      title={canEditText ? "Click to edit text" : undefined}
+                      className={`text-[14px] leading-6 text-ink ${
+                        canEditText ? "-mx-1.5 cursor-text rounded px-1.5 py-0.5 transition hover:bg-raised/60" : ""
+                      }`}
+                    >
                       {group.parts.map((part, index) => {
                         const partIsPartial = part.id === "live-partial";
                         const partIsCleaning = Boolean(part.cleanupPending) && !part.polished && !partIsPartial;
@@ -346,19 +454,6 @@ export default function TranscriptViewer({
                       <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
                         Edited
                       </span>
-                    )}
-                    {canEdit && !isEditing && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingGroupId(group.id);
-                          setEditDraft(combinedText);
-                        }}
-                        className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted opacity-70 transition hover:bg-raised hover:text-ink group-hover:opacity-100"
-                      >
-                        <Pencil className="h-3 w-3" />
-                        Edit
-                      </button>
                     )}
                   </div>
                 </div>
