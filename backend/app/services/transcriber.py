@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.models.languages import DecodeConfig
 from app.models.schemas import TranscriptSegment
 from app.services.audio_processor import normalize_to_wav_16k
-from app.services.diarization import assign_speakers, diarize_waveform
+from app.services.diarization import assign_speakers, diarize_waveform, fallback_diarize_segments
 from app.services.job_store import job_store
 from app.services.live_transcriber import is_hallucination
 from app.services.model_registry import (
@@ -143,13 +143,16 @@ def _transcribe_single(audio: np.ndarray, decode: DecodeConfig, job_id: str) -> 
 
     detected = (decode.language or result.get("language") or "un").upper()
     raw_segments = result.get("segments", [])
-    if diarize_turns:
+    turn_speakers = {turn["speaker"] for turn in (diarize_turns or [])}
+    if len(turn_speakers) > 1:
         raw_segments = assign_speakers(
             raw_segments,
             diarize_turns,
             audio,
             lambda audio_slice, language: _transcribe_slice(model, audio_slice, language or decode.language),
         )
+    else:
+        raw_segments = fallback_diarize_segments(raw_segments, audio)
     job_store.update_status(job_id, "transcribing", progress=92)
     return _to_transcript_segments(raw_segments, default_language=detected)
 

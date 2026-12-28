@@ -153,6 +153,132 @@ def assign_speakers(
     return assigned
 
 
+def fallback_diarize_segments(segments: list[dict], audio: np.ndarray) -> list[dict]:
+    """
+    Secondary speaker clustering over Whisper segments when pyannote collapses to 1 speaker
+    (common on short clips with background music or brief interjections).
+    """
+    if len(segments) < 2:
+        return segments
+
+    from app.services.model_registry import get_speaker_embedding_model, has_hf_token
+    from app.services.speaker_tracker import _trim_silence
+
+    if not has_hf_token():
+        return segments
+    embedder = get_speaker_embedding_model()
+    if embedder is None:
+        return segments
+
+    import torch
+    from sklearn.cluster import AgglomerativeClustering
+
+    valid_indices: list[int] = []
+    embeddings: list[np.ndarray] = []
+    durations: list[float] = []
+
+    for idx, seg in enumerate(segments):
+        start = float(seg.get("start", 0.0))
+        end = float(seg.get("end", start))
+        s0 = max(0, int(start * SAMPLE_RATE))
+        s1 = min(len(audio), int(end * SAMPLE_RATE))
+        if s1 - s0 < int(0.45 * SAMPLE_RATE):
+            continue
+        trimmed = _trim_silence(np.ascontiguousarray(audio[s0:s1], dtype=np.float32), SAMPLE_RATE)
+        if trimmed.size < int(0.45 * SAMPLE_RATE):
+            continue
+        try:
+            waveform = torch.from_numpy(trimmed).unsqueeze(0)
+            raw_vec = embedder({"waveform": waveform, "sample_rate": SAMPLE_RATE})
+            vec = np.asarray(raw_vec, dtype=np.float32).reshape(-1)
+            norm = float(np.linalg.norm(vec))
+            if np.isfinite(norm) and norm >= 1e-8:
+                valid_indices.append(idx)
+                embeddings.append(vec / norm)
+                durations.append(trimmed.size / float(SAMPLE_RATE))
+        except Exception:
+            continue
+
+    if len(embeddings) < 2:
+        return segments
+
+    emb_matrix = np.vstack(embeddings)
+    raw_labels = AgglomerativeClustering(
+        n_clusters=None,
+        distance_threshold=0.52,
+        metric="cosine",
+        linkage="average",
+    ).fit_predict(emb_matrix)
+
+    unique_labels = sorted(set(int(lbl) for lbl in raw_labels))
+    if len(unique_labels) <= 1:
+        return segments
+
+    # Compute cluster centroids and total durations; merge clusters that are too similar
+    # or represent a single tiny outlier so monologues are not falsely split.
+    clusters: dict[int, list[int]] = {lbl: [] for lbl in unique_labels}
+    for pos, lbl in enumerate(raw_labels):
+        clusters[int(lbl)].append(pos)
+
+    def _centroid(positions: list[int]) -> np.ndarray:
+        weights = np.array([durations[p] for p in positions], dtype=np.float32)[:, None]
+        mean_vec = np.sum(emb_matrix[positions] * weights, axis=0)
+        nrm = float(np.linalg.norm(mean_vec))
+        return mean_vec / nrm if nrm >= 1e-8 else emb_matrix[positions[0]]
+
+    # Iteratively merge closest pair of clusters if their centroids are similar (> 0.50).
+    while len(clusters) > 1:
+        keys = list(clusters.keys())
+        best_pair = None
+        best_sim = -1.0
+        for i in range(len(keys)):
+            for j in range(i + 1, len(keys)):
+                sim = float(np.dot(_centroid(clusters[keys[i]]), _centroid(clusters[keys[j]])))
+                if sim > best_sim:
+                    best_sim = sim
+                    best_pair = (keys[i], keys[j])
+        if best_pair is not None and best_sim >= 0.50:
+            k1, k2 = best_pair
+            clusters[k1].extend(clusters.pop(k2))
+        else:
+            break
+
+    if len(clusters) <= 1:
+        return segments
+
+    # Map valid segment indices to merged cluster keys, then assign short unembedded segments
+    # to the nearest embedded segment's speaker.
+    pos_to_cluster: dict[int, int] = {}
+    for cid, positions in clusters.items():
+        for p in positions:
+            pos_to_cluster[p] = cid
+
+    seg_cluster: dict[int, int] = {
+        valid_indices[p]: pos_to_cluster[p] for p in range(len(valid_indices))
+    }
+
+    order: list[int] = []
+    for idx in range(len(segments)):
+        if idx in seg_cluster:
+            cid = seg_cluster[idx]
+        else:
+            seg_mid = 0.5 * (float(segments[idx].get("start", 0.0)) + float(segments[idx].get("end", 0.0)))
+            nearest_idx = min(
+                valid_indices,
+                key=lambda v_idx: abs(
+                    0.5 * (float(segments[v_idx].get("start", 0.0)) + float(segments[v_idx].get("end", 0.0))) - seg_mid
+                ),
+            )
+            cid = seg_cluster[nearest_idx]
+            seg_cluster[idx] = cid
+        if cid not in order:
+            order.append(cid)
+
+    label_map = {cid: f"SPEAKER_{rank:02d}" for rank, cid in enumerate(order)}
+    print(f"[INFO] Fallback segment diarization found {len(label_map)} speakers")
+    return [{**seg, "speaker": label_map[seg_cluster[idx]]} for idx, seg in enumerate(segments)]
+
+
 def exclusive_turns(rows: list[dict]) -> list[dict]:
     """Give each moment to one speaker. An interruption keeps the newer voice."""
     usable = [row for row in rows if float(row["end"]) > float(row["start"])]
