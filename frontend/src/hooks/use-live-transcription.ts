@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { buildWebSocketUrl, isLiveServerMessage, liveConfigMessage, type LiveSessionOptions } from "@/lib/api";
+import { applyDialogueEdit } from "@/lib/export-transcript";
 import { downsampleToPcm16, pcm16ToArrayBuffer, rmsLevel } from "@/lib/pcm";
 import type { LanguageSelection, TranscriptSegment } from "@/types/transcript";
 
@@ -260,12 +261,22 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
     setStatusText("Requesting microphone access…");
     setSessionId((current) => current + 1);
 
-    const audioContext = new AudioContext();
+    let audioContext: AudioContext;
+    try {
+      audioContext = new AudioContext({ sampleRate: 16000 });
+    } catch {
+      audioContext = new AudioContext();
+    }
     contextRef.current = audioContext;
     try {
       await audioContext.resume();
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: false,
+          autoGainControl: true,
+        },
       });
       streamRef.current = stream;
       const mimeType = supportedRecorderMime();
@@ -388,6 +399,10 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
     setStatusText("Microphone is idle");
   };
 
+  const editDialogue = (partIds: string[], newText: string) => {
+    setSegments((current) => applyDialogueEdit(current, partIds, newText));
+  };
+
   return {
     phase,
     elapsedMs,
@@ -402,5 +417,6 @@ export function useLiveTranscription(selection: LanguageSelection, options: Live
     resume,
     stop,
     reset,
+    editDialogue,
   };
 }

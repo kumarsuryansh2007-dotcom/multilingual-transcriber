@@ -152,11 +152,10 @@ export async function requestSummary(input: {
     text,
   }));
 
-  if (cleanSegments && cleanSegments.length > 0 && !input.jobId) {
-    payload.segments = cleanSegments;
-  } else if (input.jobId) {
+  if (input.jobId) {
     payload.job_id = input.jobId;
-  } else if (cleanSegments) {
+  }
+  if (cleanSegments && cleanSegments.length > 0) {
     payload.segments = cleanSegments;
   }
 

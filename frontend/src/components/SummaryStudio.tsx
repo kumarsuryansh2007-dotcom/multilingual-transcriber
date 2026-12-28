@@ -54,7 +54,7 @@ export function SummaryStudio({
     try {
       const result = await requestSummary({
         jobId,
-        segments: jobId ? undefined : segments,
+        segments,
         summaryLanguage,
         summaryStyle,
       });
@@ -75,7 +75,7 @@ export function SummaryStudio({
       if (!activeSummary) {
         activeSummary = await requestSummary({
           jobId,
-          segments: jobId ? undefined : segments,
+          segments,
           summaryLanguage,
           summaryStyle,
         });

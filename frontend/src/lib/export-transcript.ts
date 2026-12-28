@@ -16,11 +16,51 @@ export function mergeAdjacentSpeakerSegments(segments: TranscriptSegment[]): Tra
       prev.language = Array.from(langs).join(" · ") || prev.language;
       prev.cleanupPending = Boolean(prev.cleanupPending || segment.cleanupPending);
       prev.polished = Boolean(prev.polished && segment.polished);
+      prev.edited = Boolean(prev.edited || segment.edited);
     } else {
       merged.push({ ...segment, text });
     }
   }
   return merged;
+}
+
+export function applyDialogueEdit(
+  segments: TranscriptSegment[],
+  partIds: string[],
+  newText: string
+): TranscriptSegment[] {
+  const trimmed = newText.trim();
+  if (!trimmed || partIds.length === 0) return segments;
+  const idSet = new Set(partIds);
+  const matching = segments.filter((seg) => idSet.has(seg.id));
+  if (matching.length === 0) return segments;
+
+  const firstId = matching[0].id;
+  const maxEnd = Math.max(...matching.map((seg) => seg.end));
+  const langs = Array.from(
+    new Set(
+      matching
+        .flatMap((seg) => seg.language.split(" · "))
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )
+  ).join(" · ");
+
+  return segments.flatMap((seg) => {
+    if (!idSet.has(seg.id)) return [seg];
+    if (seg.id !== firstId) return [];
+    return [
+      {
+        ...seg,
+        end: Math.max(seg.start, maxEnd),
+        language: langs || seg.language,
+        text: trimmed,
+        polished: false,
+        cleanupPending: false,
+        edited: true,
+      },
+    ];
+  });
 }
 
 export function transcriptToText(segments: TranscriptSegment[]): string {

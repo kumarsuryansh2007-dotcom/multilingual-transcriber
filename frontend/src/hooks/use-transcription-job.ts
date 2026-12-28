@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { fetchJobStatus, startTranscription } from "@/lib/api";
+import { applyDialogueEdit } from "@/lib/export-transcript";
 import type { JobStatusResponse, LanguageSelection } from "@/types/transcript";
 
 const ACTIVE_STATUSES = new Set(["queued", "normalizing", "diarizing", "transcribing", "summarizing"]);
@@ -68,7 +69,17 @@ export function useTranscriptionJob() {
     setError(null);
   };
 
+  const editDialogue = (partIds: string[], newText: string) => {
+    setJob((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        segments: applyDialogueEdit(current.segments, partIds, newText),
+      };
+    });
+  };
+
   const isProcessing = isSubmitting || (job !== null && ACTIVE_STATUSES.has(job.status));
 
-  return { job, isProcessing, error, setError, start, reset };
+  return { job, isProcessing, error, setError, start, reset, editDialogue };
 }

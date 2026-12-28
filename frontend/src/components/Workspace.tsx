@@ -167,7 +167,11 @@ export default function Workspace() {
             </div>
           )}
           <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
-            <TranscriptViewer segments={upload.job.segments} onSeek={audioUrl ? seekAudio : undefined} />
+            <TranscriptViewer
+              segments={upload.job.segments}
+              onSeek={audioUrl ? seekAudio : undefined}
+              onEditDialogue={upload.editDialogue}
+            />
             <SummaryStudio
               segments={upload.job.segments}
               jobId={upload.job.job_id}
@@ -249,7 +253,11 @@ export default function Workspace() {
       ) : liveStoppedWithResults ? (
         <div className="mx-auto flex h-[calc(100vh-4.5rem)] w-full max-w-[1100px] flex-col px-6 pb-6">
           <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
-            <TranscriptViewer segments={live.segments} partial={live.partial} />
+            <TranscriptViewer
+              segments={live.segments}
+              partial={live.partial}
+              onEditDialogue={live.editDialogue}
+            />
             <SummaryStudio
               segments={live.segments}
               summary={liveSummary}

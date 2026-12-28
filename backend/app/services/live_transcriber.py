@@ -15,11 +15,11 @@ from app.services.model_registry import (
 from app.services.speaker_tracker import OnlineSpeakerTracker
 
 SAMPLE_RATE = 16000
-MIN_NEW_SAMPLES = 2 * SAMPLE_RATE
-HOLD_SAMPLES = int(0.8 * SAMPLE_RATE)
-OVERLAP_SAMPLES = 1 * SAMPLE_RATE
-MAX_WINDOW_SAMPLES = 20 * SAMPLE_RATE
-TRIM_AFTER_SAMPLES = 30 * SAMPLE_RATE
+MIN_NEW_SAMPLES = 3 * SAMPLE_RATE
+HOLD_SAMPLES = int(1.2 * SAMPLE_RATE)
+OVERLAP_SAMPLES = 2 * SAMPLE_RATE
+MAX_WINDOW_SAMPLES = 25 * SAMPLE_RATE
+TRIM_AFTER_SAMPLES = 35 * SAMPLE_RATE
 
 _HALLUCINATIONS = (
     "thanks for watching",
@@ -72,10 +72,17 @@ def decode_webm_to_int16(data: bytes) -> np.ndarray:
     return np.ascontiguousarray(pcm.copy())
 
 
-def transcribe_window(audio: np.ndarray, decode: DecodeConfig) -> list[dict]:
+def transcribe_window(
+    audio: np.ndarray,
+    decode: DecodeConfig,
+    rolling_prompt: Optional[str] = None,
+) -> list[dict]:
     """Run faster-whisper on one float32 window. Must be called with no other GPU work."""
     if audio.size < int(0.3 * SAMPLE_RATE):
         return []
+
+    prompt_parts = [part for part in (decode.initial_prompt, rolling_prompt) if part and part.strip()]
+    effective_prompt = " ".join(prompt_parts).strip() if prompt_parts else None
 
     with inference_lock:
         model = get_faster_whisper_model()
@@ -92,13 +99,13 @@ def transcribe_window(audio: np.ndarray, decode: DecodeConfig) -> list[dict]:
             "language": language,
             "task": "transcribe",
             "vad_filter": True,
-            "vad_parameters": {"min_silence_duration_ms": 400, "speech_pad_ms": 160},
-            "beam_size": 1,
-            "best_of": 1,
+            "vad_parameters": {"min_silence_duration_ms": 500, "speech_pad_ms": 200},
+            "beam_size": 2,
+            "best_of": 2,
             "condition_on_previous_text": False,
             "without_timestamps": False,
             "temperature": 0.0,
-            "initial_prompt": decode.initial_prompt,
+            "initial_prompt": effective_prompt,
             "multilingual": multilingual,
         }
         segments_iter, info = _call_transcribe(model, audio, kwargs)
@@ -108,9 +115,11 @@ def transcribe_window(audio: np.ndarray, decode: DecodeConfig) -> list[dict]:
             text = (segment.text or "").strip()
             if not text or is_hallucination(text):
                 continue
-            if float(getattr(segment, "no_speech_prob", 0.0) or 0.0) > 0.65:
+            no_speech = float(getattr(segment, "no_speech_prob", 0.0) or 0.0)
+            avg_logprob = float(getattr(segment, "avg_logprob", 0.0) or 0.0)
+            if no_speech > 0.7:
                 continue
-            if float(getattr(segment, "avg_logprob", 0.0) or 0.0) < -1.1:
+            if avg_logprob < -1.65:
                 continue
             seg_lang = getattr(segment, "language", None) or fallback_lang
             results.append(
@@ -171,6 +180,7 @@ class LiveSession:
         self._decoded_pcm: Optional[np.ndarray] = None
         self._decoded_marker = -1
         self._seq = 0
+        self._recent_context = ""
         self._partial_open = False
         self._model_announced = False
         self._busy = False
@@ -312,8 +322,11 @@ class LiveSession:
             await self._send_json(websocket, {"type": "status", "state": "loading_model"})
 
         loop = asyncio.get_running_loop()
+        rolling_prompt = self._recent_context[-160:].strip() or None
         try:
-            segments = await loop.run_in_executor(None, transcribe_window, audio, self.decode)
+            segments = await loop.run_in_executor(
+                None, transcribe_window, audio, self.decode, rolling_prompt
+            )
         except Exception as exc:
             await self._send_json(websocket, {"type": "error", "message": f"Live transcription failed: {exc}"})
             return
@@ -419,6 +432,7 @@ class LiveSession:
                 task.add_done_callback(self._cleanup_tasks.discard)
 
             self.emitted_until = max(self.emitted_until, item["end"])
+            self._recent_context = f"{self._recent_context} {item['text']}".strip()[-200:]
             local_end = int(round(item["end"] * SAMPLE_RATE)) - self.timeline_offset
             local_end = min(self.sample_count, max(0, local_end))
             self.processed_until = max(self.processed_until, local_end)

@@ -36,6 +36,7 @@ export interface TranscriptSegment {
   text: string;
   polished?: boolean;
   cleanupPending?: boolean;
+  edited?: boolean;
 }
 
 export interface SummaryResult {
