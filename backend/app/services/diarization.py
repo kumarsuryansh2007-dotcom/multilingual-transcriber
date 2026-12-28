@@ -36,7 +36,17 @@ def tune_diarization_pipeline(pipeline) -> None:
     if isinstance(threshold, (int, float)):
         # Higher distance threshold merges more voices. Scale it down so
         # people who sound similar, or who talk less, stay separate.
-        clustering["threshold"] = round(float(threshold) * 0.78, 4)
+        clustering["threshold"] = round(max(0.35, float(threshold) * 0.72), 4)
+        changed = True
+    fa = clustering.get("Fa")
+    if isinstance(fa, (int, float)):
+        # VBx speaker attraction: higher Fa preserves minor speakers in short clips.
+        clustering["Fa"] = round(min(0.5, float(fa) * 1.6), 4)
+        changed = True
+    fb = clustering.get("Fb")
+    if isinstance(fb, (int, float)):
+        # VBx speaker-birth penalty: lower Fb prevents collapsing short turns into 1 speaker.
+        clustering["Fb"] = round(max(0.05, float(fb) * 0.5), 4)
         changed = True
     min_cluster = clustering.get("min_cluster_size")
     if isinstance(min_cluster, int) and min_cluster > 4:
