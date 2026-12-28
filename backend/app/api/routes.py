@@ -4,7 +4,14 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Uploa
 
 from app.core.config import settings
 from app.models.languages import LanguageSelectionError, resolve_decode_config
-from app.models.schemas import JobStatusResponse, SummarizeRequest, SummarizeResponse, TranscriptSegment
+from app.models.schemas import (
+    JobStatusResponse,
+    SummarizeRequest,
+    SummarizeResponse,
+    SummaryJobStatusResponse,
+    SummaryResult,
+    TranscriptSegment,
+)
 from app.services.audio_processor import validate_audio_file
 from app.services.job_store import job_store
 from app.services.summarizer import summarize_transcript
@@ -83,6 +90,71 @@ async def get_job_status(job_id: str):
     return job
 
 
+def _persist_summary(
+    job_id: str | None,
+    has_explicit_segments: bool,
+    segments: list[TranscriptSegment],
+    summary: SummaryResult,
+) -> None:
+    if not job_id:
+        return
+    job_store.set_summary(job_id, summary)
+    existing = job_store.get_job(job_id)
+    if has_explicit_segments:
+        stored_segments = segments
+    elif existing and existing.segments:
+        stored_segments = list(existing.segments)
+    else:
+        stored_segments = segments
+    save_transcript(job_id, stored_segments, summary)
+
+
+def _run_summary_job(
+    summary_job_id: str,
+    segments: list[TranscriptSegment],
+    job_id: str | None,
+    has_explicit_segments: bool,
+    summary_language: str,
+    summary_style: str,
+) -> None:
+    job_store.set_summary_job_running(summary_job_id)
+    try:
+        summary = summarize_transcript(segments, summary_language, summary_style)
+        if summary is None:
+            job_store.set_summary_job_error(summary_job_id, "Nothing to summarize.")
+            return
+        _persist_summary(job_id, has_explicit_segments, segments, summary)
+        job_store.set_summary_job_result(summary_job_id, summary)
+    except Exception as exc:
+        job_store.set_summary_job_error(summary_job_id, str(exc))
+
+
+@router.post("/summarize/jobs")
+async def create_summary_job(background_tasks: BackgroundTasks, body: SummarizeRequest):
+    segments, job_id = _segments_for_request(body)
+    summary_job_id = str(uuid.uuid4())
+    job_store.create_summary_job(summary_job_id, job_id=job_id)
+    background_tasks.add_task(
+        _run_summary_job,
+        summary_job_id,
+        segments,
+        job_id,
+        body.segments is not None,
+        body.summary_language,
+        body.summary_style,
+    )
+    return {"summary_job_id": summary_job_id, "status": "queued"}
+
+
+@router.get("/summarize/jobs/{summary_job_id}", response_model=SummaryJobStatusResponse)
+async def get_summary_job_status(summary_job_id: str):
+    safe_id = normalize_job_id(summary_job_id)
+    job = job_store.get_summary_job(safe_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Summary job not found")
+    return job
+
+
 @router.post("/summarize", response_model=SummarizeResponse)
 async def create_summary(body: SummarizeRequest):
     import asyncio
@@ -100,15 +172,5 @@ async def create_summary(body: SummarizeRequest):
     if summary is None:
         raise HTTPException(status_code=400, detail="Nothing to summarize.")
 
-    if job_id:
-        job_store.set_summary(job_id, summary)
-        existing = job_store.get_job(job_id)
-        if body.segments is not None:
-            stored_segments = segments
-        elif existing and existing.segments:
-            stored_segments = list(existing.segments)
-        else:
-            stored_segments = segments
-        save_transcript(job_id, stored_segments, summary)
-
+    _persist_summary(job_id, body.segments is not None, segments, summary)
     return SummarizeResponse(summary=summary, job_id=job_id)

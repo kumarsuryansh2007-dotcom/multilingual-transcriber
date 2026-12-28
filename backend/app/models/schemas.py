@@ -53,3 +53,11 @@ class SummarizeRequest(BaseModel):
 class SummarizeResponse(BaseModel):
     summary: SummaryResult
     job_id: Optional[str] = None
+
+
+class SummaryJobStatusResponse(BaseModel):
+    summary_job_id: str
+    status: str
+    error: Optional[str] = None
+    summary: Optional[SummaryResult] = None
+    job_id: Optional[str] = None

@@ -84,6 +84,17 @@ async function readError(response: Response): Promise<string> {
   return `Request failed (${response.status})`;
 }
 
+async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "Network error";
+    throw new Error(
+      `Could not reach backend at ${apiBase()} (${reason}). Verify Kaggle Cell 4/5 and the Cloudflare tunnel URL in .env.local.`
+    );
+  }
+}
+
 export async function startTranscription(
   file: File,
   selection: LanguageSelection
@@ -95,7 +106,7 @@ export async function startTranscription(
   formData.append("language", fields.language);
   formData.append("languages", fields.languages);
 
-  const response = await fetch(`${apiBase()}/api/transcribe`, {
+  const response = await safeFetch(`${apiBase()}/api/transcribe`, {
     method: "POST",
     body: formData,
   });
@@ -104,9 +115,16 @@ export async function startTranscription(
 }
 
 export async function fetchJobStatus(jobId: string): Promise<JobStatusResponse> {
-  const response = await fetch(`${apiBase()}/api/jobs/${jobId}`, { cache: "no-store" });
+  const response = await safeFetch(`${apiBase()}/api/jobs/${jobId}`, { cache: "no-store" });
   if (!response.ok) throw new Error(await readError(response));
   return response.json();
+}
+
+interface SummaryJobStatus {
+  summary_job_id: string;
+  status: string;
+  error?: string | null;
+  summary?: SummaryResult | null;
 }
 
 export async function requestSummary(input: {
@@ -142,14 +160,41 @@ export async function requestSummary(input: {
     payload.segments = cleanSegments;
   }
 
-  const response = await fetch(`${apiBase()}/api/summarize`, {
+  const jobResp = await safeFetch(`${apiBase()}/api/summarize/jobs`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error(await readError(response));
-  const data = (await response.json()) as { summary: SummaryResult };
-  return data.summary;
+
+  if (jobResp.status === 404) {
+    // Fallback for backends that haven't restarted with /api/summarize/jobs yet.
+    const response = await safeFetch(`${apiBase()}/api/summarize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error(await readError(response));
+    const data = (await response.json()) as { summary: SummaryResult };
+    return data.summary;
+  }
+
+  if (!jobResp.ok) throw new Error(await readError(jobResp));
+  const { summary_job_id } = (await jobResp.json()) as { summary_job_id: string };
+
+  while (true) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const statusResp = await safeFetch(`${apiBase()}/api/summarize/jobs/${summary_job_id}`, {
+      cache: "no-store",
+    });
+    if (!statusResp.ok) throw new Error(await readError(statusResp));
+    const status = (await statusResp.json()) as SummaryJobStatus;
+    if (status.status === "completed" && status.summary) {
+      return status.summary;
+    }
+    if (status.status === "failed") {
+      throw new Error(status.error || "Summarization failed.");
+    }
+  }
 }
 
 export function isLiveServerMessage(value: unknown): value is LiveServerMessage {
